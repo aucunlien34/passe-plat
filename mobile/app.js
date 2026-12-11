@@ -195,7 +195,7 @@ function ecranInstaller() {
   $('#ecran').innerHTML = `<div class="centre"><div class="gros">📲</div><p><b>Ajoutez Passe-Plat à l’écran d’accueil</b></p></div>
     <div class="notice">
       ${IOS ? '<ol class="etapes" style="margin:0"><li>Touchez <b>Partager</b> (carré avec une flèche, en bas de Safari).</li><li>Choisissez <b>« Sur l’écran d’accueil »</b>, puis <b>Ajouter</b>.</li><li>Ouvrez ensuite <b>Passe-Plat</b> depuis l’icône.</li></ol>'
-        : '<ol class="etapes" style="margin:0"><li>Menu <b>⋮</b> de Chrome (en haut à droite).</li><li><b>« Ajouter à l’écran d’accueil »</b> (ou « Installer l’application »).</li></ol>'}</div>
+        : '<ol class="etapes" style="margin:0"><li>Menu <b>⋮</b> de Chrome (en haut à droite).</li><li><b>« Ajouter à l’écran d’accueil »</b> puis <b>« Ajouter »</b> (Chrome crée un raccourci : c’est normal, il ne propose pas « Installer » pour une appli de la maison).</li></ol>'}</div>
     <button class="btn primary large" id="continuer">Plus tard, continuer ici</button>`;
   $('#continuer').onclick = demarrer;
 }
@@ -297,6 +297,7 @@ function visionner(x) {
     <div class="image"><img src="${esc(urlFichier(x, false))}" alt=""></div>
     <p class="astuce">${IOS ? 'Appui long sur la photo › <b>Enregistrer dans Photos</b>' : 'Appui long sur la photo › <b>Télécharger l’image</b>'}</p>`;
   v.hidden = false;
+  v.className = 'visionneuse';
   $('#fermerVis').onclick = () => { v.hidden = true; v.innerHTML = ''; };
 }
 
@@ -307,13 +308,52 @@ function choisirAEnvoyer(dest) {
   const inp = document.createElement('input');
   inp.type = 'file'; inp.multiple = true; inp.className = 'pp-fichier';
   inp.style.cssText = 'position:fixed;left:-1000px;top:0;width:1px;height:1px;opacity:0';
-  inp.onchange = () => { const f = [...(inp.files || [])]; inp.remove(); if (f.length) ajouterEnvois(dest, f); };
+  inp.onchange = () => { const f = [...(inp.files || [])]; inp.remove(); if (f.length) confirmerEnvoi(dest, f); };
   document.body.appendChild(inp);
   inp.click();
 }
 
+// Noms lisibles : le sélecteur d'Android donne souvent des noms illisibles (« 1000012345.jpg », « 07768dca5c…jpg »)
+const EXT_TYPE = { "image/jpeg": ".jpg", "image/png": ".png", "image/heic": ".heic", "image/webp": ".webp", "image/gif": ".gif", "video/mp4": ".mp4", "video/quicktime": ".mov", "application/pdf": ".pdf" };
+function nomLisible(f) {
+  const nom = f.name || "";
+  const i = nom.lastIndexOf(".");
+  let base = i > 0 ? nom.slice(0, i) : nom, ext = i > 0 ? nom.slice(i) : (EXT_TYPE[f.type] || "");
+  const illisible = !base || /^\d{6,}$/.test(base) || (/^[0-9a-f_-]{16,}$/i.test(base) && /\d/.test(base) && /[a-f]/i.test(base)) || /^(image|video|document|file|fichier|photo|img)[_-]?\d*$/i.test(base);
+  if (!illisible) return nom;
+  const d = new Date(f.lastModified || Date.now()), z = (n) => String(n).padStart(2, "0");
+  const quand = d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()) + " " + z(d.getHours()) + "h" + z(d.getMinutes());
+  const genre = /^image\//.test(f.type) ? "Photo" : /^video\//.test(f.type) ? "Vidéo" : "Fichier";
+  return genre + " du " + quand + ext;
+}
+
+// Fiche avant l'envoi : noms modifiables (les doublons reçoivent (2), (3)… sur le PC)
+function confirmerEnvoi(dest, fichiers) {
+  const v = $("#visionneuse");
+  const noms = fichiers.map(nomLisible);
+  v.className = "visionneuse fiche";
+  v.innerHTML = `<div class="carte-fiche">
+    <b>Envoyer ${fichiers.length > 1 ? fichiers.length + " fichiers" : "1 fichier"} à « ${esc(dest.nom)} »</b>
+    <p class="small muted" style="margin:4px 0 10px">Vous pouvez renommer avant l’envoi.</p>
+    <div class="noms">${fichiers.map((f, i) => `<label><span class="small muted">${taille(f.size)}</span><input class="champ" data-n="${i}" value="${esc(noms[i])}" maxlength="120" autocomplete="off"></label>`).join("")}</div>
+    <div class="actions"><button class="btn" id="ficheNon">Annuler</button><button class="btn primary" id="ficheOui">Envoyer</button></div></div>`;
+  v.hidden = false;
+  const fermer = () => { v.hidden = true; v.innerHTML = ""; v.className = "visionneuse"; };
+  $("#ficheNon").onclick = fermer;
+  $("#ficheOui").onclick = () => {
+    const choisis = fichiers.map((f, i) => {
+      let n = ($(`[data-n="${i}"]`).value || "").trim().replace(/[\\/]/g, "-") || noms[i];
+      const ext = (noms[i].match(/\.[^.]+$/) || [""])[0];
+      if (ext && !/\.[^.]+$/.test(n)) n += ext;     // extension conservée si effacée par erreur
+      return { f, nom: n };
+    });
+    fermer();
+    ajouterEnvois(dest, choisis);
+  };
+}
+
 function ajouterEnvois(dest, fichiers) {
-  for (const f of fichiers) S.file.push({ dest, f, fait: 0, etat: 'attente' });
+  for (const x of fichiers) S.file.push({ dest, f: x.f, nom: x.nom, fait: 0, etat: 'attente' });
   dessinerEnvois();
   if (!S.envoiEnCours) suivant();
 }
@@ -324,7 +364,7 @@ async function suivant() {
   S.envoiEnCours = t;
   t.etat = 'envoi';
   dessinerEnvois();
-  const url = '/api/envoyer?dest=' + encodeURIComponent(t.dest.id) + '&destType=' + t.dest.type + '&destNom=' + encodeURIComponent(t.dest.nom) + '&nom=' + encodeURIComponent(t.f.name || 'fichier');
+  const url = '/api/envoyer?dest=' + encodeURIComponent(t.dest.id) + '&destType=' + t.dest.type + '&destNom=' + encodeURIComponent(t.dest.nom) + '&nom=' + encodeURIComponent(t.nom || t.f.name || 'fichier');
   try {
     const r = await posterFichier(url, t.f, t.f.type, (n) => { t.fait = n; majProgres(t); });
     t.etat = 'ok';
@@ -357,7 +397,7 @@ function dessinerEnvois() {
       ${fini ? '<button class="mini" id="fermerEnvois">✕</button>' : '<button class="mini" id="stopEnvois">Arrêter</button>'}</div>
     ${fini ? '' : '<p class="small muted" style="margin:0 0 6px">Gardez Passe-Plat ouvert et l’écran allumé jusqu’à la fin.</p>'}
     <div class="lst">${S.file.map((t, i) => `<div class="env ${t.etat}" data-i="${i}">
-      <div class="l1">${t.etat === 'ok' ? '✅' : t.etat === 'erreur' ? '⚠️' : t.etat === 'annule' ? '⏹' : '⬆'} ${esc(t.f.name)} <span class="muted">→ ${esc(t.dest.nom)}</span></div>
+      <div class="l1">${t.etat === 'ok' ? '✅' : t.etat === 'erreur' ? '⚠️' : t.etat === 'annule' ? '⏹' : '⬆'} ${esc(t.nom || t.f.name)} <span class="muted">→ ${esc(t.dest.nom)}</span></div>
       ${t.etat === 'envoi' ? `<div class="prog"><div style="width:${(100 * t.fait / Math.max(1, t.f.size)).toFixed(1)}%"></div></div><div class="l2 small muted">${taille(t.fait)} sur ${taille(t.f.size)}</div>`
         : `<div class="l2 small muted">${taille(t.f.size)}${t.info ? ' · ' + esc(t.info) : ''}</div>`}</div>`).join('')}</div>`;
   const f = $('#fermerEnvois'); if (f) f.onclick = () => { S.file = []; dessinerEnvois(); };

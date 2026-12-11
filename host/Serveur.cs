@@ -143,7 +143,10 @@ namespace PassePlat
                     r = Lire(s);
                     if (r == null) return;
                     r.Distant = ((IPEndPoint)cl.Client.RemoteEndPoint).Address.ToString();
-                    Router(r);
+                    bool transfert = r.Chemin == "/pc/depot" || r.Chemin == "/pc/fichier" || r.Chemin == "/api/envoyer" || r.Chemin == "/api/fichier" || r.Chemin == "/api/scan";
+                    if (transfert) c.Debut();
+                    try { Router(r); }
+                    finally { if (transfert) c.Fin(); }
                 }
                 catch (HttpErreur ex) { if (r != null) { try { Json(r, ex.Code, new Dictionary<string, object> { { "err", ex.Message } }); } catch { } } }
                 catch (IOException) { }

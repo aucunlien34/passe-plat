@@ -81,7 +81,7 @@ namespace PassePlat
             {
                 if (browserPid > 0) { try { Process.GetProcessById(browserPid).WaitForExit(10000); } catch { } }
                 Thread.Sleep(300);
-                try { Process.Start(new ProcessStartInfo(relaunch) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(relaunch) }); } catch { }
+                try { Process.Start(new ProcessStartInfo(relaunch, MainForm.RelaunchArgs ?? "") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(relaunch) }); } catch { }
             }
         }
     }
@@ -149,6 +149,7 @@ namespace PassePlat
                 if (horsEcran) { Size = new Size(1100, 760); Location = new Point(-4000, -4000); }
                 else if (!this.fond) SizeForScreen();
                 await InitAsync();
+                MajAutoDemarrer();
             };
             Shown += (s, e) => { if (this.fond) Hide(); };
         }
@@ -514,6 +515,49 @@ namespace PassePlat
             });
         }
 
+        // ---------------- Mise à jour automatique ----------------
+        // Vérifiée 2 min après le démarrage puis toutes les 6 h ; installée seule dès qu'aucun transfert n'est
+        // en cours et que la fenêtre n'est pas en cours d'utilisation. L'appli redémarre (cachée si elle l'était).
+        System.Windows.Forms.Timer majTimer;
+        bool majEnCours;
+
+        void MajAutoDemarrer()
+        {
+            if (coeur.Cfg.DerniereVersion != null && coeur.Cfg.DerniereVersion != AppVersion.Value)
+                tray.ShowBalloonTip(5000, AppName, "Passe-Plat a été mis à jour (version " + AppVersion.Value + ").", ToolTipIcon.Info);
+            if (coeur.Cfg.DerniereVersion != AppVersion.Value) { coeur.Cfg.DerniereVersion = AppVersion.Value; coeur.SauverConfig(); }
+            if (coeur.Test && Environment.GetEnvironmentVariable("PP_UPDATE_URL") == null) return;
+            int premier = coeur.Test ? 5000 : 120000;
+            majTimer = new System.Windows.Forms.Timer { Interval = premier };
+            majTimer.Tick += async (s, e) =>
+            {
+                majTimer.Interval = 6 * 3600 * 1000;
+                await MajAuto();
+            };
+            majTimer.Start();
+        }
+
+        async Task MajAuto()
+        {
+            if (majEnCours) return;
+            majEnCours = true;
+            try
+            {
+                var u = await CheckUpdate() as Dictionary<string, object>;
+                if (u == null || !(u["available"] is bool) || !(bool)u["available"] || !u.ContainsKey("zipUrl") || !IsInstalledCopy()) return;
+                // Attend la fin des transferts et que personne ne se serve de la fenêtre (jusqu'à 6 h)
+                for (int i = 0; i < 720; i++)
+                {
+                    if (coeur.Actifs == 0 && !(Visible && ContainsFocus && WindowState != FormWindowState.Minimized)) break;
+                    await Task.Delay(30000);
+                }
+                if (coeur.Actifs != 0) return;
+                await InstallUpdate(u);
+            }
+            catch { }
+            finally { majEnCours = false; }
+        }
+
         // ---------------- Mises à jour (GitHub Releases) ----------------
         const string UpdateRepo = "aucunlien34/passe-plat";
 
@@ -581,6 +625,7 @@ namespace PassePlat
         static string UpdateDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Passe-Plat", "MisesAJour"); } }
 
         public static string RelaunchExe;
+        public static string RelaunchArgs;
         public static int BrowserPid;
 
         async Task<string> Download(string url, string file, string expectedSize, string digest)
@@ -619,6 +664,7 @@ namespace PassePlat
             try { File.Delete(zip); } catch { }
             try { BrowserPid = (int)web.CoreWebView2.BrowserProcessId; } catch { }
             RelaunchExe = Application.ExecutablePath;
+            RelaunchArgs = Visible ? null : "/fond";   // caché avant la mise à jour : reste caché
             quitter = true;
             BeginInvoke((Action)(async () => { await Task.Delay(300); Close(); }));
             return true;

@@ -27,6 +27,7 @@ namespace PassePlat
         public string DossierScans { get; set; }
         public bool DemarrageAuto { get; set; }
         public bool AvertiFond { get; set; }
+        public string DerniereVersion { get; set; }
     }
 
     class TelConnu
@@ -348,6 +349,10 @@ namespace PassePlat
         public Config Cfg;
         Stock stock;
         public Reseau Net;
+        int actifs;
+        public int Actifs { get { return actifs; } }                // transferts en cours (mise à jour automatique reportée)
+        public void Debut() { Interlocked.Increment(ref actifs); }
+        public void Fin() { Interlocked.Decrement(ref actifs); }
         public Action<string, object> Emit = delegate { };
         DateTime scanJusqua = DateTime.MinValue;
         volatile bool sale;
@@ -668,6 +673,7 @@ namespace PassePlat
 
         void Pousser(Envoi e, Pair p)
         {
+            Debut();
             try
             {
                 if (!File.Exists(e.Chemin)) throw new Exception("Le fichier n'existe plus : " + e.Chemin);
@@ -693,6 +699,7 @@ namespace PassePlat
             }
             finally
             {
+                Fin();
                 lock (enCours) enCours.Remove(e.Id);
                 // Fichier suivant
                 ThreadPool.QueueUserWorkItem(_ => Livrer());

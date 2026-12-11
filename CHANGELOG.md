@@ -1,5 +1,9 @@
 # Nouveautés de Passe-Plat
 
+## 0.1.2
+- Mises à jour automatiques : Passe-Plat vérifie au démarrage puis toutes les 6 heures, s'installe seul quand aucun transfert n'est en cours, et redémarre discrètement.
+- Téléphone : avant l'envoi, les fichiers peuvent être renommés ; les noms illisibles donnés par Android (« 07768dca5c….jpg ») deviennent « Photo du 2026-12-11 22h05.jpg ».
+
 ## 0.1.1
 - Version portable conseillée (l'antivirus Bitdefender bloque l'installateur) : elle se met désormais à jour toute seule et propose de créer les raccourcis Bureau et menu Démarrer.
 - Message clair si Passe-Plat est ouvert directement depuis le fichier .zip (au lieu de se fermer sans rien dire).
