@@ -1,5 +1,8 @@
 # Nouveautés de Passe-Plat
 
+## 0.1.4
+- Scan depuis le téléphone : rognage des pages. Bouton ✂ (ou toucher la vignette) pour placer les 4 coins du document ; la page est redressée. Une loupe, affichée dans le coin opposé pour ne pas être cachée par le doigt, permet de viser précisément.
+
 ## 0.1.3
 - Scan depuis le téléphone : les pages déjà photographiées ne sont plus perdues quand Android ferme le navigateur pendant la prise de vue ; on peut enchaîner plusieurs pages.
 
