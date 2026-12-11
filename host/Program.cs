@@ -37,6 +37,26 @@ namespace PassePlat
         [STAThread]
         static void Main(string[] args)
         {
+            // Lancé depuis l'intérieur du zip : Windows n'extrait que le .exe, sans ses bibliothèques
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            if (!File.Exists(Path.Combine(dir, "Microsoft.Web.WebView2.WinForms.dll")) || !File.Exists(Path.Combine(dir, "Microsoft.Web.WebView2.Core.dll")) || !Directory.Exists(Path.Combine(dir, "renderer")))
+            {
+                Application.EnableVisualStyles();
+                MessageBox.Show(
+                    "Passe-Plat a été ouvert directement depuis l'archive .zip : il ne peut pas fonctionner ainsi.\n\n" +
+                    "1. Faites un clic droit sur « PassePlat-portable….zip » › « Extraire tout… » (par exemple dans Documents).\n" +
+                    "2. Ouvrez le dossier extrait › « Passe-Plat » › « Passe-Plat.exe ».\n\n" +
+                    "Si des fichiers manquent encore après l'extraction, votre antivirus les a peut-être retirés : " +
+                    "ajoutez le dossier extrait à ses exceptions, puis extrayez à nouveau.",
+                    "Passe-Plat", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            Lancer(args);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void Lancer(string[] args)
+        {
             bool created;
             string relaunch = null;
             int browserPid = 0;
@@ -397,6 +417,7 @@ namespace PassePlat
                 case "app:copier": Clipboard.SetText(string.IsNullOrEmpty(Str(args, "texte")) ? " " : Str(args, "texte")); return true;
                 case "app:url": OpenExternal(Str(args, "url")); return true;
                 case "parefeu": return await ReparerPareFeu();
+                case "app:raccourcis": return Raccourcis();
                 case "update:check": return await CheckUpdate();
                 case "update:install": return await InstallUpdate(args as Dictionary<string, object>);
                 case "app:quitter": quitter = true; BeginInvoke((Action)Close); return true;
@@ -418,6 +439,31 @@ namespace PassePlat
             Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
         }
 
+        // Raccourcis Bureau et menu Démarrer vers ce Passe-Plat.exe (utile pour la version portable)
+        object Raccourcis()
+        {
+            if (coeur.Test) return true;
+            string exe = Application.ExecutablePath;
+            Type t = Type.GetTypeFromProgID("WScript.Shell");
+            object shell = Activator.CreateInstance(t);
+            try
+            {
+                foreach (string dir in new[] { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.Programs) })
+                {
+                    object lnk = t.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { Path.Combine(dir, AppName + ".lnk") });
+                    Type lt = lnk.GetType();
+                    lt.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { exe });
+                    lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { appDir });
+                    lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { exe + ",0" });
+                    lt.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { "Transferts de fichiers" });
+                    lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
+                    Marshal.ReleaseComObject(lnk);
+                }
+            }
+            finally { Marshal.ReleaseComObject(shell); }
+            return true;
+        }
+
         // Lancement avec Windows (caché dans la zone de notification)
         void Demarrage(bool oui)
         {
@@ -436,21 +482,20 @@ namespace PassePlat
         // Pare-feu Windows : autorise l'appli et ses ports sur tous les profils réseau (accord administrateur demandé)
         async Task<object> ReparerPareFeu()
         {
-            string exe = Application.ExecutablePath.Replace("'", "''");
-            string ps =
-                "$ErrorActionPreference='Stop';" +
-                "$exe='" + exe + "';" +
-                "try { Get-NetFirewallRule -DisplayName 'Passe-Plat*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule } catch { };" +
-                "try { Get-NetFirewallApplicationFilter | Where-Object { $_.Program -like '*Passe-Plat.exe' } | Get-NetFirewallRule | Remove-NetFirewallRule } catch { };" +
-                "New-NetFirewallRule -DisplayName 'Passe-Plat' -Direction Inbound -Action Allow -Program $exe -Profile Any | Out-Null;" +
-                "New-NetFirewallRule -DisplayName 'Passe-Plat - transferts TCP " + net.TcpPort + "' -Direction Inbound -Action Allow -Protocol TCP -LocalPort " + net.TcpPort + " -Profile Any | Out-Null;" +
-                "New-NetFirewallRule -DisplayName 'Passe-Plat - découverte UDP " + net.UdpPort + "' -Direction Inbound -Action Allow -Protocol UDP -LocalPort " + net.UdpPort + " -Profile Any | Out-Null;" +
-                "New-NetFirewallRule -DisplayName 'Passe-Plat - nom passe-plat.local (mDNS UDP 5353)' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 5353 -Program $exe -Profile Any | Out-Null;" +
-                "exit 0";
-            if (Environment.GetEnvironmentVariable("PP_FIREWALL_DRYRUN") == "1") return ps;
-            var psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(ps)))
-            { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
+            // netsh (outil standard de Windows) plutôt qu'un script PowerShell : rien de caché pour l'antivirus
+            string exe = Application.ExecutablePath;
+            Func<string, string> regle = (r) => "netsh advfirewall firewall " + r;
+            var cmds = new List<string> {
+                regle("delete rule name=\"Passe-Plat\""),
+                regle("add rule name=\"Passe-Plat\" dir=in action=allow program=\"" + exe + "\" profile=any"),
+                regle("add rule name=\"Passe-Plat\" dir=in action=allow protocol=TCP localport=" + net.TcpPort + " profile=any"),
+                regle("add rule name=\"Passe-Plat\" dir=in action=allow protocol=UDP localport=" + net.UdpPort + "," + 5353 + " profile=any"),
+            };
+            // Règle « Bloquer » créée par Windows si on a refusé sa question au premier lancement
+            cmds.Insert(1, regle("delete rule name=\"passe-plat.exe\""));
+            string ligne = "/c " + string.Join(" & ", cmds.Take(2)) + " & " + string.Join(" && ", cmds.Skip(2));
+            if (Environment.GetEnvironmentVariable("PP_FIREWALL_DRYRUN") == "1") return ligne;
+            var psi = new ProcessStartInfo("cmd.exe", ligne) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Minimized };
             return await Task.Run(() =>
             {
                 try
@@ -481,11 +526,19 @@ namespace PassePlat
             return wc;
         }
 
+        // Mise à jour automatique possible si l'appli peut écrire dans son dossier (installée ou version portable extraite)
         bool IsInstalledCopy()
         {
             if (Environment.GetEnvironmentVariable("PP_SETUP_TEST") != null) return true;
-            string installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppName);
-            return Path.GetFullPath(appDir).TrimEnd('\\').Equals(Path.GetFullPath(installed).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            if (appDir.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase)) return false;
+            try
+            {
+                string t = Path.Combine(appDir, ".test-ecriture-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+                File.WriteAllText(t, "");
+                File.Delete(t);
+                return true;
+            }
+            catch { return false; }
         }
 
         static int CompareVersions(string a, string b)

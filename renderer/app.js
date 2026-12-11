@@ -94,12 +94,14 @@ function ecranBienvenue() {
       <label class="champ"><span>Nom de ce PC</span>
         <input id="nomPc" maxlength="40" value="${esc(S.info.nomPc)}"></label>
       <label class="case"><input type="checkbox" id="auto" checked> Lancer Passe-Plat avec Windows (discrètement, pour recevoir les fichiers)</label>
+      <label class="case"><input type="checkbox" id="lnk" checked> Créer un raccourci sur le Bureau et dans le menu Démarrer</label>
       <div class="actions"><button class="btn primaire" id="ok">Commencer</button></div>
     </section>`;
   setTimeout(() => $('#ident').focus(), 50);
   const valider = async () => {
     try {
       S.info = await api('config:save', { identifiant: $('#ident').value, nomPc: $('#nomPc').value, demarrageAuto: $('#auto').checked });
+      if ($('#lnk').checked) { try { await api('app:raccourcis'); } catch (e) { toast('Raccourcis non créés : ' + e.message, 'err'); } }
       aller('appareils');
       rafraichir();
     } catch (e) { toast(e.message, 'err'); }
@@ -370,7 +372,7 @@ function vueParametres() {
     </section>
     <section class="carte">
       <h2>Version ${esc(i.version)}</h2>
-      <div id="maj"><button class="btn" id="verifier">Rechercher une mise à jour</button></div>
+      <div id="maj"><button class="btn" id="verifier">Rechercher une mise à jour</button> <button class="btn" id="raccourcis">Créer les raccourcis (Bureau, menu Démarrer)</button></div>
       <p class="aide">Fermer la fenêtre laisse Passe-Plat actif pour recevoir les fichiers.
         <a href="#" id="quitter">Quitter complètement</a></p>
     </section>`;
@@ -391,6 +393,7 @@ function vueParametres() {
     toast(r === true ? 'Pare-feu réglé.' : r === 'annule' ? 'Annulé.' : 'Échec : ' + r, r === true ? 'ok' : 'err');
   };
   $('#verifier').onclick = () => verifierMaj(true);
+  $('#raccourcis').onclick = async () => { try { await api('app:raccourcis'); toast('Raccourcis créés.', 'ok'); } catch (e) { toast(e.message, 'err'); } };
   $('#quitter').onclick = (e) => { e.preventDefault(); if (confirm("Quitter Passe-Plat ? Ce PC ne recevra plus de fichiers jusqu'à sa réouverture.")) api('app:quitter'); };
 }
 

@@ -1,5 +1,10 @@
 # Nouveautés de Passe-Plat
 
+## 0.1.1
+- Version portable conseillée (l'antivirus Bitdefender bloque l'installateur) : elle se met désormais à jour toute seule et propose de créer les raccourcis Bureau et menu Démarrer.
+- Message clair si Passe-Plat est ouvert directement depuis le fichier .zip (au lieu de se fermer sans rien dire).
+- Réglage du pare-feu par l'outil standard de Windows (netsh), plus discret pour les antivirus.
+
 ## 0.1.0
 - Première version : transferts de fichiers entre vos PC et vos téléphones (iPhone et Android) sur le réseau de la maison.
 - Un identifiant par personne : chacun ne voit que ses propres appareils.
