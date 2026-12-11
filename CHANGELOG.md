@@ -1,5 +1,8 @@
 # Nouveautés de Passe-Plat
 
+## 0.1.3
+- Scan depuis le téléphone : les pages déjà photographiées ne sont plus perdues quand Android ferme le navigateur pendant la prise de vue ; on peut enchaîner plusieurs pages.
+
 ## 0.1.2
 - Mises à jour automatiques : Passe-Plat vérifie au démarrage puis toutes les 6 heures, s'installe seul quand aucun transfert n'est en cours, et redémarre discrètement.
 - Téléphone : avant l'envoi, les fichiers peuvent être renommés ; les noms illisibles donnés par Android (« 07768dca5c….jpg ») deviennent « Photo du 2026-12-11 22h05.jpg ».
