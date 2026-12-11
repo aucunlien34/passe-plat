@@ -98,7 +98,7 @@ function retour() {
 const haut = () => (S.pile[S.pile.length - 1] || [null])[0];
 $('#retour').onclick = () => {
   if (S.pages.length && haut() === ecranScan && !confirm('Abandonner les pages photographiées ?')) return;
-  if (haut() === ecranScan) S.pages = [];
+  if (haut() === ecranScan) { viderPages(); sauverScan(); }
   retour();
 };
 $('#reglages').onclick = () => aller(ecranReglages);
@@ -109,7 +109,10 @@ async function demarrer() {
   const m = moi();
   if (!m.u || !m.d) return ecranInscription();
   enregistrerMoi(m.u, m.d, m.n);
-  if (await charger()) { S.pile = []; aller(accueil); }
+  if (await charger()) {
+    S.pile = []; aller(accueil);
+    if (await restaurerScan()) { aller(ecranScan); toast('Pages du scan récupérées', 2500); }
+  }
 }
 
 async function charger() {
@@ -232,7 +235,7 @@ function majAccueil() {
   // Demandes de scan venant d'un PC
   $('#zScans').innerHTML = (e.scans || []).map((s) => `<button class="tuile scan" data-scan="${esc(s.pc)}"><span class="ico">📷</span>
     <span><b>« ${esc(s.pcNom)} » attend un scan</b><span class="muted small">Touchez pour photographier le document</span></span></button>`).join('');
-  $$('[data-scan]').forEach((b) => b.onclick = () => { S.pages = []; S.nomScan = ''; S.pcScan = b.dataset.scan; aller(ecranScan); });
+  $$('[data-scan]').forEach((b) => b.onclick = () => { viderPages(); S.nomScan = ''; S.pcScan = b.dataset.scan; aller(ecranScan); });
 
   // À recevoir
   const recus = (e.recus || []).filter((x) => !S.retires.has(x.id));
@@ -255,7 +258,7 @@ function majAccueil() {
     <button class="tuile" id="tScan"><span class="ico">📄</span><span><b>Scanner un document vers un PC</b>
       <span class="muted small">Photographiez les pages : le PDF est créé sur le PC</span></span></button>`;
   $$('[data-dest]').forEach((b) => b.onclick = () => choisirAEnvoyer(autres.find((a) => a.id === b.dataset.dest)));
-  $('#tScan').onclick = () => { S.pages = []; S.nomScan = ''; S.pcScan = ''; aller(ecranScan); };
+  $('#tScan').onclick = () => { viderPages(); S.nomScan = ''; S.pcScan = ''; aller(ecranScan); };
 
   // Envoyés, pas encore récupérés
   const att = e.envoyes || [];
@@ -453,16 +456,55 @@ function dessinerScan() {
   $$('[data-x]').forEach((b) => b.onclick = () => { if (confirm('Supprimer la page ' + (+b.dataset.x + 1) + ' ?')) { S.pages.splice(+b.dataset.x, 1); dessinerScan(); } });
   $$('[data-g]').forEach((b) => b.onclick = () => { const i = +b.dataset.g; [S.pages[i - 1], S.pages[i]] = [S.pages[i], S.pages[i - 1]]; dessinerScan(); });
   $('#bEnvoyer').onclick = envoyerScan;
-  $('#nomScan').oninput = (e) => { S.nomScan = e.target.value; };
+  $('#nomScan').oninput = (e) => { S.nomScan = e.target.value; sauverScan(); };
+  sauverScan();
   $$('[data-pc]').forEach((b) => b.onclick = () => {
     S.pcScan = b.dataset.pc;
     try { localStorage.setItem(PC_SCAN, S.pcScan); } catch {}
+    sauverScan();
     $$('[data-pc]').forEach((x) => x.classList.toggle('on', x === b));
     $('#bEnvoyer').disabled = !S.pages.length;
   });
 }
 
-// Photo → image réduite (2000 px au plus), gardée en mémoire seulement
+// Pages du scan enregistrées sur le téléphone (IndexedDB) à chaque changement : quand l'appareil
+// photo s'ouvre, Android (Xiaomi surtout) ferme souvent l'onglet pour libérer de la mémoire ; au retour
+// la page se recharge et les pages déjà prises seraient perdues. Effacées à l'envoi ou à l'abandon.
+const BD = (() => {
+  let p;
+  const ouvrir = () => p || (p = new Promise((ok, ko) => {
+    const r = indexedDB.open('pp-scan', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('s');
+    r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+  }));
+  const tx = async (mode, f) => {
+    const db = await ouvrir();
+    return new Promise((ok, ko) => {
+      const t = db.transaction('s', mode); const r = f(t.objectStore('s'));
+      t.oncomplete = () => ok(r && r.result); t.onerror = () => ko(t.error); t.onabort = () => ko(t.error);
+    });
+  };
+  return { lire: (k) => tx('readonly', (s) => s.get(k)), ecrire: (k, v) => tx('readwrite', (s) => s.put(v, k)), effacer: (k) => tx('readwrite', (s) => s.delete(k)) };
+})();
+let sauvegarde = Promise.resolve();
+function sauverScan() {
+  const v = S.pages.length ? { pages: S.pages.map((p) => ({ blob: p.blob, rot: p.rot })), pc: S.pcScan || '', nom: S.nomScan || '', doc: S.doc, t: Date.now() } : null;
+  sauvegarde = sauvegarde.then(() => (v ? BD.ecrire('scan', v) : BD.effacer('scan'))).catch(() => {});
+  return sauvegarde;
+}
+async function restaurerScan() {
+  try {
+    const v = await BD.lire('scan');
+    if (!v || !v.pages || !v.pages.length || Date.now() - v.t > 2 * 86400000) return false;
+    viderPages();
+    S.pages = v.pages.map((p) => ({ blob: p.blob, rot: p.rot || 0, src: URL.createObjectURL(p.blob) }));
+    S.pcScan = v.pc || ''; S.nomScan = v.nom || ''; S.doc = v.doc !== false;
+    return true;
+  } catch { return false; }
+}
+function viderPages() { S.pages.forEach((p) => { try { URL.revokeObjectURL(p.src); } catch {} }); S.pages = []; }
+
+// Photo → image réduite (2000 px au plus), en JPEG
 function chargerImage(fichier) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(fichier);
@@ -473,7 +515,7 @@ function chargerImage(fichier) {
       cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
       cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
       URL.revokeObjectURL(url);
-      resolve(cv.toDataURL('image/jpeg', 0.9));
+      cv.toBlob((b) => { cv.width = cv.height = 0; b ? resolve(b) : reject(new Error('Image illisible')); }, 'image/jpeg', 0.9);
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Image illisible')); };
     img.src = url;
@@ -484,7 +526,7 @@ async function ajouterPhotos(fichiers) {
   if (!fichiers || !fichiers.length) return;
   toast(fichiers.length > 1 ? 'Préparation des pages…' : 'Préparation de la page…', 1200);
   for (const f of fichiers) {
-    try { S.pages.push({ src: await chargerImage(f), rot: 0 }); } catch { toast('Une image n’a pas pu être lue.'); }
+    try { const b = await chargerImage(f); S.pages.push({ blob: b, src: URL.createObjectURL(b), rot: 0 }); await sauverScan(); } catch { toast('Une image n’a pas pu être lue.'); }
   }
   dessinerScan();
   window.scrollTo(0, document.body.scrollHeight);
@@ -545,7 +587,7 @@ async function envoyerScan() {
     const corps = JSON.stringify({ dest: S.pcScan, nom: (S.nomScan || '').trim(), pages });
     const r = await posterFichier('/api/scan', corps, 'application/json', (f, t) => { $('#prog').style.width = 30 + (f / t) * 65 + '%'; });
     $('#prog').style.width = '100%';
-    S.pages = [];
+    viderPages(); sauverScan();
     entete('Document envoyé');
     $('#ecran').innerHTML = `<div class="centre"><div class="gros">✅</div><p><b>PDF créé sur « ${esc(r.pc || (pc && pc.nom) || 'le PC')} »</b></p>
         <p class="muted small">${esc(r.fichier || '')}<br>${n} page${n > 1 ? 's' : ''} — rien n’a été gardé sur ce téléphone.</p></div>
