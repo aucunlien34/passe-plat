@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Passe-Plat</title>
+  <!-- Installation sur l'écran d'accueil (iPhone : Partager › Sur l'écran d'accueil ; Android : Ajouter à l'écran d'accueil) -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Passe-Plat">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#1f6f8b">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="icon" href="icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="barre">
+    <button class="retour" id="retour" hidden aria-label="Retour">‹</button>
+    <div class="titre"><b id="titre">Passe-Plat</b><span id="sousTitre"></span></div>
+    <button class="rafraichir" id="reglages" hidden aria-label="Réglages">⚙</button>
+  </header>
+  <main id="ecran"></main>
+  <div id="envois" class="envois" hidden></div>
+  <div id="visionneuse" class="visionneuse" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

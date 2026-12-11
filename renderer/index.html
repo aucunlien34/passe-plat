@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>Passe-Plat</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="brand" data-nav="appareils" title="Accueil"><img src="icon.png" alt=""><span>Passe-Plat</span></button>
+    <span id="compte" class="compte" hidden></span>
+    <nav id="nav" class="nav" hidden>
+      <button data-nav="appareils">Appareils</button>
+      <button data-nav="activite">Activité</button>
+      <button data-nav="telephone">Ajouter un téléphone</button>
+      <button data-nav="parametres">Paramètres</button>
+    </nav>
+  </header>
+  <div id="bandeau"></div><div id="majBar"></div>
+  <main id="main"></main>
+  <div id="toasts" class="toasts"></div>
+  <div id="depot" class="depot" hidden><div>Déposez les fichiers sur l'appareil destinataire</div></div>
+  <script src="bridge.js"></script>
+  <script src="qrcode.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

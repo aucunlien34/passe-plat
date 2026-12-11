@@ -1,0 +1,44 @@
+# Construit l'installateur et la version portable sur un serveur Windows de GitHub,
+# puis publie la release (les applications installées la proposent au démarrage).
+# Déclenché par l'envoi d'un tag vX.Y.Z (host\release.ps1), ou à la main (onglet Actions).
+name: Publier une version
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag à publier (ex. v1.4.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Construire
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File host\build.ps1
+
+      - name: Publier la release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content host\VERSION -Raw).Trim()
+          if ("v$version" -ne $env:TAG) { throw "Le tag $env:TAG ne correspond pas à host\VERSION ($version)" }
+          $changelog = [IO.File]::ReadAllText((Join-Path $pwd 'CHANGELOG.md'), [Text.Encoding]::UTF8)
+          $m = [regex]::Match($changelog, "(?ms)^## $([regex]::Escape($version))[^\n]*\n(.*?)(?=^## |\z)")
+          if (-not $m.Success) { throw "Section « ## $version » absente de CHANGELOG.md" }
+          [IO.File]::WriteAllText((Join-Path $pwd 'notes.md'), $m.Groups[1].Value.Trim(), (New-Object Text.UTF8Encoding $false))
+          gh release create $env:TAG "dist\PassePlat-Installation-$version.exe" "dist\PassePlat-portable-$version.zip" --title "Passe-Plat $version" --notes-file notes.md
+          if ($LASTEXITCODE -ne 0) { throw 'Échec de la création de la release' }
