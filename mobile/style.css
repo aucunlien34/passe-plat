@@ -139,3 +139,17 @@ body.a-envois #ecran { padding-bottom: 52vh; }
 .carte-fiche { background: var(--surface); border-radius: 18px 18px 0 0; padding: 18px 16px calc(env(safe-area-inset-bottom) + 14px); max-height: 85vh; overflow: auto; }
 .carte-fiche .noms label { display: block; margin-bottom: 8px; }
 .carte-fiche .noms .champ { margin: 2px 0 0; }
+
+/* Rognage */
+.page .outils { gap: 4px; }
+.page .outils button { width: auto; flex: 1; min-width: 0; padding: 0; }
+.page img[data-rg] { cursor: pointer; }
+body.sans-defil { overflow: hidden; }
+.rognage { position: fixed; inset: 0; z-index: 50; background: #111; color: #fff; display: flex; flex-direction: column; }
+.rognage .rg-haut { padding: calc(env(safe-area-inset-top) + 10px) 14px 8px; display: flex; flex-direction: column; gap: 2px; }
+.rognage .rg-haut span { font-size: 13px; color: #bbb; }
+.rognage .rg-zone { position: relative; flex: 1; min-height: 0; }
+.rognage .rg-cv { position: absolute; inset: 0; touch-action: none; }
+.rognage .rg-loupe { position: absolute; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 4px 14px rgba(0,0,0,.6); pointer-events: none; }
+.rognage .rg-bas { display: flex; gap: 8px; padding: 10px 10px calc(env(safe-area-inset-bottom) + 10px); }
+.rognage .rg-bas .btn { flex: 1; padding: 12px 6px; }

@@ -441,9 +441,10 @@ function dessinerScan() {
     <label class="check"><input type="checkbox" id="doc" ${S.doc ? 'checked' : ''}><span>Rendu « document » (noir et blanc, contrasté)</span></label>
     ${S.pages.length ? `<div class="pages">${S.pages.map((p, i) => `
       <div class="page"><span class="num">${i + 1}</span>
-        <div class="vue"><img src="${p.src}" class="${S.doc ? 'doc' : ''}" style="transform:rotate(${p.rot}deg)${p.rot % 180 ? ';max-width:160px;max-height:130px' : ''}" alt=""></div>
+        <div class="vue"><img src="${p.apercu || p.src}" data-rg="${i}" class="${S.doc ? 'doc' : ''}" style="${p.apercu ? '' : `transform:rotate(${p.rot}deg)${p.rot % 180 ? ';max-width:160px;max-height:130px' : ''}`}" alt=""></div>
         <div class="outils">
           <button data-g="${i}" aria-label="Vers la gauche" ${i ? '' : 'disabled'}>◀</button>
+          <button data-rg="${i}" aria-label="Rogner">✂</button>
           <button data-r="${i}" aria-label="Pivoter">↻</button>
           <button data-x="${i}" aria-label="Supprimer">🗑</button>
         </div></div>`).join('')}</div>`
@@ -452,8 +453,9 @@ function dessinerScan() {
   $('#bPhoto').onclick = () => choisirPhotos(true);
   $('#bPhotos').onclick = () => choisirPhotos(false);
   $('#doc').onchange = (e) => { S.doc = e.target.checked; dessinerScan(); };
-  $$('[data-r]').forEach((b) => b.onclick = () => { const p = S.pages[+b.dataset.r]; p.rot = (p.rot + 90) % 360; dessinerScan(); });
-  $$('[data-x]').forEach((b) => b.onclick = () => { if (confirm('Supprimer la page ' + (+b.dataset.x + 1) + ' ?')) { S.pages.splice(+b.dataset.x, 1); dessinerScan(); } });
+  $$('[data-r]').forEach((b) => b.onclick = async () => { const p = S.pages[+b.dataset.r]; p.rot = (p.rot + 90) % 360; if (p.coins) { p.coins = tournerCoins(p.coins); try { await majApercu(p); } catch {} } dessinerScan(); });
+  $$('[data-rg]').forEach((b) => b.onclick = () => rogner(+b.dataset.rg));
+  $$('[data-x]').forEach((b) => b.onclick = () => { if (confirm('Supprimer la page ' + (+b.dataset.x + 1) + ' ?')) { const [p] = S.pages.splice(+b.dataset.x, 1); try { URL.revokeObjectURL(p.src); if (p.apercu) URL.revokeObjectURL(p.apercu); } catch {} dessinerScan(); } });
   $$('[data-g]').forEach((b) => b.onclick = () => { const i = +b.dataset.g; [S.pages[i - 1], S.pages[i]] = [S.pages[i], S.pages[i - 1]]; dessinerScan(); });
   $('#bEnvoyer').onclick = envoyerScan;
   $('#nomScan').oninput = (e) => { S.nomScan = e.target.value; sauverScan(); };
@@ -488,7 +490,7 @@ const BD = (() => {
 })();
 let sauvegarde = Promise.resolve();
 function sauverScan() {
-  const v = S.pages.length ? { pages: S.pages.map((p) => ({ blob: p.blob, rot: p.rot })), pc: S.pcScan || '', nom: S.nomScan || '', doc: S.doc, t: Date.now() } : null;
+  const v = S.pages.length ? { pages: S.pages.map((p) => ({ blob: p.blob, rot: p.rot, coins: p.coins || null })), pc: S.pcScan || '', nom: S.nomScan || '', doc: S.doc, t: Date.now() } : null;
   sauvegarde = sauvegarde.then(() => (v ? BD.ecrire('scan', v) : BD.effacer('scan'))).catch(() => {});
   return sauvegarde;
 }
@@ -497,12 +499,13 @@ async function restaurerScan() {
     const v = await BD.lire('scan');
     if (!v || !v.pages || !v.pages.length || Date.now() - v.t > 2 * 86400000) return false;
     viderPages();
-    S.pages = v.pages.map((p) => ({ blob: p.blob, rot: p.rot || 0, src: URL.createObjectURL(p.blob) }));
+    S.pages = v.pages.map((p) => ({ blob: p.blob, rot: p.rot || 0, coins: p.coins || null, src: URL.createObjectURL(p.blob) }));
+    for (const p of S.pages) { try { await majApercu(p); } catch {} }
     S.pcScan = v.pc || ''; S.nomScan = v.nom || ''; S.doc = v.doc !== false;
     return true;
   } catch { return false; }
 }
-function viderPages() { S.pages.forEach((p) => { try { URL.revokeObjectURL(p.src); } catch {} }); S.pages = []; }
+function viderPages() { S.pages.forEach((p) => { try { URL.revokeObjectURL(p.src); if (p.apercu) URL.revokeObjectURL(p.apercu); } catch {} }); S.pages = []; }
 
 // Photo → image réduite (2000 px au plus), en JPEG
 function chargerImage(fichier) {
@@ -544,35 +547,197 @@ function choisirPhotos(camera) {
   inp.click();
 }
 
-// Page finale : rotation, et rendu « document » (niveaux de gris, blanc du papier rétabli, contraste)
-function preparerPage(p, doc) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const droit = p.rot % 180 === 0;
-      const cv = document.createElement('canvas');
-      cv.width = droit ? img.width : img.height; cv.height = droit ? img.height : img.width;
-      const g = cv.getContext('2d');
-      g.translate(cv.width / 2, cv.height / 2); g.rotate((p.rot * Math.PI) / 180);
-      g.drawImage(img, -img.width / 2, -img.height / 2);
-      if (doc) {
-        const d = g.getImageData(0, 0, cv.width, cv.height), px = d.data, n = px.length / 4;
-        const lum = new Uint8ClampedArray(n), hist = new Uint32Array(256);
-        for (let i = 0; i < n; i++) { const v = (px[4 * i] * 299 + px[4 * i + 1] * 587 + px[4 * i + 2] * 114) / 1000; lum[i] = v; hist[lum[i]]++; }
-        const seuil = (q) => { let s = 0; for (let v = 0; v < 256; v++) { s += hist[v]; if (s >= q * n) return v; } return 255; };
-        const bas = seuil(0.02), hautS = Math.max(bas + 30, seuil(0.80));
-        for (let i = 0; i < n; i++) {
-          let v = (lum[i] - bas) / (hautS - bas); v = v <= 0 ? 0 : v >= 1 ? 1 : Math.pow(v, 1.4);
-          px[4 * i] = px[4 * i + 1] = px[4 * i + 2] = Math.round(v * 255);
-        }
-        g.putImageData(d, 0, 0);
-      }
-      resolve(cv.toDataURL('image/jpeg', doc ? 0.72 : 0.8));
-    };
-    img.onerror = () => reject(new Error('Page illisible'));
-    img.src = p.src;
-  });
+// Page finale : rotation, rognage, et rendu « document » (niveaux de gris, blanc du papier rétabli, contraste)
+async function preparerPage(p, doc) {
+  const cv = await canvasPage(p, 2000);
+  const g = cv.getContext('2d');
+  if (doc) {
+    const d = g.getImageData(0, 0, cv.width, cv.height), px = d.data, n = px.length / 4;
+    const lum = new Uint8ClampedArray(n), hist = new Uint32Array(256);
+    for (let i = 0; i < n; i++) { const v = (px[4 * i] * 299 + px[4 * i + 1] * 587 + px[4 * i + 2] * 114) / 1000; lum[i] = v; hist[lum[i]]++; }
+    const seuil = (q) => { let s = 0; for (let v = 0; v < 256; v++) { s += hist[v]; if (s >= q * n) return v; } return 255; };
+    const bas = seuil(0.02), clair = Math.max(bas + 30, seuil(0.80)); // le papier (majorité claire) devient blanc
+    for (let i = 0; i < n; i++) {
+      let v = (lum[i] - bas) / (clair - bas); v = v <= 0 ? 0 : v >= 1 ? 1 : Math.pow(v, 1.4);
+      px[4 * i] = px[4 * i + 1] = px[4 * i + 2] = Math.round(v * 255);
+    }
+    g.putImageData(d, 0, 0);
+  }
+  return cv.toDataURL('image/jpeg', doc ? 0.72 : 0.8);
 }
+
+// ---------------- Rognage : coins réglables, perspective redressée ----------------
+// p.coins = 4 points [x, y] (0..1) dans l'image DÉJÀ tournée de p.rot, dans l'ordre
+// haut-gauche, haut-droit, bas-droit, bas-gauche ; null = page entière.
+const TOUT = () => [[0, 0], [1, 0], [1, 1], [0, 1]];
+const estRogne = (p) => !!p.coins && p.coins.some(([x, y], k) => Math.abs(x - TOUT()[k][0]) > 0.002 || Math.abs(y - TOUT()[k][1]) > 0.002);
+// Rotation de 90° (sens horaire) des coins : (x, y) → (1 − y, x), et le haut-gauche devient l'ancien bas-gauche
+const tournerCoins = (c) => [c[3], c[0], c[1], c[2]].map(([x, y]) => [1 - y, x]);
+function chargerImg(src) {
+  return new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('Page illisible')); i.src = src; });
+}
+// Image tournée de rot degrés (sens horaire), réduite à max px au plus
+function tourner(img, rot, max) {
+  const k = Math.min(1, (max || 1e9) / Math.max(img.width, img.height));
+  const w = Math.round(img.width * k), h = Math.round(img.height * k), droit = rot % 180 === 0;
+  const cv = document.createElement('canvas');
+  cv.width = droit ? w : h; cv.height = droit ? h : w;
+  const g = cv.getContext('2d');
+  g.translate(cv.width / 2, cv.height / 2); g.rotate((rot * Math.PI) / 180);
+  g.drawImage(img, -w / 2, -h / 2, w, h);
+  return cv;
+}
+// Redresse le quadrilatère « coins » de src en rectangle (homographie carré → quadrilatère, interpolation bilinéaire)
+function redresser(src, coins, max) {
+  const W0 = src.width, H0 = src.height;
+  const p = coins.map(([x, y]) => [x * W0, y * H0]);
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let W = Math.max(d(p[0], p[1]), d(p[3], p[2])), H = Math.max(d(p[0], p[3]), d(p[1], p[2]));
+  const k = Math.min(1, (max || 2000) / Math.max(W, H, 1));
+  W = Math.max(8, Math.round(W * k)); H = Math.max(8, Math.round(H * k));
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = p;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
+  let gg = 0, hh = 0;
+  const den = dx1 * dy2 - dx2 * dy1;
+  if ((sx || sy) && Math.abs(den) > 1e-9) { gg = (sx * dy2 - dx2 * sy) / den; hh = (dx1 * sy - sx * dy1) / den; }
+  const a = x1 - x0 + gg * x1, b = x3 - x0 + hh * x3, c = x0, e = y1 - y0 + gg * y1, f = y3 - y0 + hh * y3, ff = y0;
+  const s = src.getContext('2d').getImageData(0, 0, W0, H0).data;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'), out = g.createImageData(W, H), o = out.data, l = W0 * 4;
+  for (let j = 0; j < H; j++) {
+    const v = (j + 0.5) / H;
+    for (let i = 0; i < W; i++) {
+      const u = (i + 0.5) / W, w = gg * u + hh * v + 1;
+      let fx = (a * u + b * v + c) / w - 0.5, fy = (e * u + f * v + ff) / w - 0.5;
+      fx = fx < 0 ? 0 : fx > W0 - 1.001 ? W0 - 1.001 : fx; fy = fy < 0 ? 0 : fy > H0 - 1.001 ? H0 - 1.001 : fy;
+      const xi = fx | 0, yi = fy | 0, ax = fx - xi, ay = fy - yi;
+      const i00 = yi * l + xi * 4, i01 = i00 + l, q = (j * W + i) * 4;
+      for (let k2 = 0; k2 < 3; k2++) {
+        const h0 = s[i00 + k2] + (s[i00 + 4 + k2] - s[i00 + k2]) * ax, h1 = s[i01 + k2] + (s[i01 + 4 + k2] - s[i01 + k2]) * ax;
+        o[q + k2] = h0 + (h1 - h0) * ay;
+      }
+      o[q + 3] = 255;
+    }
+  }
+  g.putImageData(out, 0, 0);
+  return cv;
+}
+// Page tournée puis rognée, max px au plus
+async function canvasPage(p, max) {
+  const cv = tourner(await chargerImg(p.src), p.rot, max);
+  return estRogne(p) ? redresser(cv, p.coins, max) : cv;
+}
+// Vignette de la page rognée (les pages non rognées affichent la photo, tournée en CSS)
+async function majApercu(p) {
+  if (p.apercu) { URL.revokeObjectURL(p.apercu); p.apercu = ''; }
+  if (!estRogne(p)) return;
+  const cv = await canvasPage(p, 700);
+  const b = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.85));
+  if (b) p.apercu = URL.createObjectURL(b);
+}
+
+// Écran de rognage : on fait glisser chaque coin (le point suit le doigt sans sauter dessous) ;
+// une loupe montre la zone du coin, placée dans le coin de l'écran OPPOSÉ pour que le doigt ne la cache pas.
+async function rogner(i) {
+  const p = S.pages[i];
+  if (!p || document.querySelector('.rognage')) return;
+  let src;
+  try { src = tourner(await chargerImg(p.src), p.rot, 2000); } catch { return toast('Page illisible'); }
+  let coins = (p.coins || TOUT()).map((c) => c.slice());
+  const ov = document.createElement('div');
+  ov.className = 'rognage';
+  ov.innerHTML = `<div class="rg-haut"><b>Rogner la page ${i + 1}</b><span>Placez chaque rond sur un coin du document</span></div>
+    <div class="rg-zone"><canvas class="rg-cv"></canvas><canvas class="rg-loupe" hidden></canvas></div>
+    <div class="rg-bas"><button class="btn" data-a="tout">Page entière</button><button class="btn" data-a="non">Annuler</button><button class="btn primary" data-a="oui">Valider</button></div>`;
+  document.body.appendChild(ov);
+  document.body.classList.add('sans-defil');
+  const zone = ov.querySelector('.rg-zone'), cv = ov.querySelector('.rg-cv'), lp = ov.querySelector('.rg-loupe');
+  const MARGE = 26, LOUPE = 140, ZOOM = 3.5, PRISE = 48;
+  let geo = null, dpr = 1, actif = -1, decal = [0, 0];
+  const ecran = ([x, y]) => [geo.x + x * geo.w, geo.y + y * geo.h];
+  const trace = (g, q) => { g.beginPath(); g.moveTo(q[0][0], q[0][1]); for (let k = 1; k < 4; k++) g.lineTo(q[k][0], q[k][1]); g.closePath(); };
+  function dessiner() {
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.drawImage(src, geo.x, geo.y, geo.w, geo.h);
+    const q = coins.map(ecran);
+    g.beginPath(); g.rect(geo.x, geo.y, geo.w, geo.h);
+    g.moveTo(q[0][0], q[0][1]); for (let k = 1; k < 4; k++) g.lineTo(q[k][0], q[k][1]); g.closePath();
+    g.fillStyle = 'rgba(0,0,0,.55)'; g.fill('evenodd');
+    trace(g, q); g.lineWidth = 2; g.strokeStyle = '#4fc3f7'; g.stroke();
+    q.forEach(([x, y], k) => {
+      g.beginPath(); g.arc(x, y, k === actif ? 17 : 13, 0, 2 * Math.PI);
+      g.fillStyle = k === actif ? 'rgba(79,195,247,.25)' : 'rgba(255,255,255,.3)'; g.fill();
+      g.lineWidth = 3; g.strokeStyle = '#4fc3f7'; g.stroke();
+    });
+    if (actif >= 0) loupe();
+  }
+  function loupe() {
+    const g = lp.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#333'; g.fillRect(0, 0, LOUPE, LOUPE);
+    const k = (geo.w / src.width) * ZOOM, cx = coins[actif][0] * src.width, cy = coins[actif][1] * src.height, m = LOUPE / 2;
+    g.save(); g.translate(m, m); g.scale(k, k); g.translate(-cx, -cy); g.drawImage(src, 0, 0); g.restore();
+    trace(g, coins.map(([x, y]) => [m + (x * src.width - cx) * k, m + (y * src.height - cy) * k]));
+    g.lineWidth = 1.5; g.strokeStyle = '#4fc3f7'; g.stroke();
+    g.beginPath(); g.moveTo(m - 14, m); g.lineTo(m - 4, m); g.moveTo(m + 4, m); g.lineTo(m + 14, m);
+    g.moveTo(m, m - 14); g.lineTo(m, m - 4); g.moveTo(m, m + 4); g.lineTo(m, m + 14);
+    g.lineWidth = 2; g.strokeStyle = '#ff5252'; g.stroke();
+  }
+  function placer() {
+    dpr = window.devicePixelRatio || 1;
+    const W = zone.clientWidth, H = zone.clientHeight;
+    const k = Math.min((W - 2 * MARGE) / src.width, (H - 2 * MARGE) / src.height);
+    geo = { w: src.width * k, h: src.height * k }; geo.x = (W - geo.w) / 2; geo.y = (H - geo.h) / 2;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    lp.width = lp.height = Math.round(LOUPE * dpr); lp.style.width = lp.style.height = LOUPE + 'px';
+    dessiner();
+  }
+  const pos = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener('pointerdown', (e) => {
+    if (actif >= 0) return;
+    const [px, py] = pos(e);
+    let meilleur = -1, dist = PRISE;
+    coins.map(ecran).forEach(([x, y], k) => { const d = Math.hypot(x - px, y - py); if (d < dist) { dist = d; meilleur = k; } });
+    if (meilleur < 0) return;
+    actif = meilleur;
+    const [hx, hy] = ecran(coins[actif]); decal = [hx - px, hy - py];
+    // Loupe dans le coin de l'écran opposé au coin saisi (choisi au départ : elle ne saute pas pendant le geste)
+    const [nx, ny] = coins[actif], gauche = nx >= 0.5, haut = ny >= 0.5;
+    lp.style.left = gauche ? '10px' : ''; lp.style.right = gauche ? '' : '10px';
+    lp.style.top = haut ? '10px' : ''; lp.style.bottom = haut ? '' : '10px';
+    lp.hidden = false;
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+    e.preventDefault();
+    dessiner();
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (actif < 0) return;
+    const [px, py] = pos(e), lim = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+    coins[actif] = [lim((px + decal[0] - geo.x) / geo.w), lim((py + decal[1] - geo.y) / geo.h)];
+    e.preventDefault();
+    dessiner();
+  });
+  const lacher = () => { if (actif < 0) return; actif = -1; lp.hidden = true; dessiner(); };
+  cv.addEventListener('pointerup', lacher);
+  cv.addEventListener('pointercancel', lacher);
+  const fermer = () => { window.removeEventListener('resize', placer); ov.remove(); document.body.classList.remove('sans-defil'); };
+  ov.querySelector('[data-a="tout"]').onclick = () => { coins = TOUT(); dessiner(); };
+  ov.querySelector('[data-a="non"]').onclick = fermer;
+  ov.querySelector('[data-a="oui"]').onclick = async (e) => {
+    e.target.disabled = true;
+    p.coins = coins;
+    if (!estRogne(p)) p.coins = null;
+    try { await majApercu(p); } catch {}
+    fermer();
+    sauverScan();
+    dessinerScan();
+  };
+  window.addEventListener('resize', placer);
+  placer();
+}
+
 
 async function envoyerScan() {
   const n = S.pages.length;
