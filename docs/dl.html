@@ -25,15 +25,14 @@
     var u = '';
     try { u = decodeURIComponent(location.hash.slice(1)); } catch (e) {}
     // Uniquement un fichier Passe-Plat d'un appareil du réseau local
-    var ok = /^http:\/\/([a-z0-9-]+\.local|localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?\/api\/fichier\?/i.test(u);
-    if (!ok) { m.textContent = 'Lien de téléchargement invalide.'; return; }
-    m.innerHTML = '<p>Quand Safari le propose, touchez <b>« Télécharger »</b>.</p>' +
-      '<p class="muted">Le fichier arrive dans l’app <b>Fichiers › Téléchargements</b> (suivi : flèche ⬇ en haut de Safari). ' +
-      'Pour une vidéo ou une photo : ouvrez-la dans Fichiers puis Partager › « Enregistrer la vidéo » / « Enregistrer l’image ».</p>' +
-      '<p class="muted">Gardez l’iPhone / l’iPad allumé et sur le Wi-Fi de la maison pendant le téléchargement.</p>' +
-      '<a class="btn" id="re">Relancer le téléchargement</a>';
-    document.getElementById('re').href = u;
-    location.href = u;
+    var r = /^(http:\/\/([a-z0-9-]+\.local|localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?)(\/api\/fichier\?.*)$/i.exec(u);
+    if (!r) { m.textContent = 'Lien de téléchargement invalide.'; return; }
+    // Le téléchargement est lancé par une page http du PC (un navigateur bloque un téléchargement
+    // http lancé depuis une page https)
+    var page = r[1] + '/telecharger.html#' + encodeURIComponent(r[5]);
+    m.innerHTML = '<p>Connexion au PC de la maison…</p><a class="btn" id="re">Continuer</a>';
+    document.getElementById('re').href = page;
+    location.href = page;
   })();
 </script>
 </body>
