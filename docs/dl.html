@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Passe-Plat – téléchargement</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; margin: 0; padding: 32px 22px; background: #f4f6f8; color: #1f2933; line-height: 1.5; }
+  h1 { font-size: 20px; color: #1f6f8b; margin: 0 0 14px; }
+  .btn { display: inline-block; margin-top: 18px; padding: 14px 20px; border-radius: 12px; background: #1f6f8b; color: #fff; text-decoration: none; font-weight: 600; }
+  .muted { color: #5f6b7a; font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>Passe-Plat</h1>
+<div id="m">Ouverture du téléchargement…</div>
+<script>
+  // Relais pour l'appli Passe-Plat posée sur l'écran d'accueil d'un iPhone/iPad : elle ne sait pas
+  // télécharger, mais peut ouvrir Safari sur une adresse https (« x-safari-https:// »). Cette page,
+  // ouverte dans Safari, renvoie aussitôt vers le fichier sur le PC de la maison (http, réseau local).
+  // L'adresse du fichier est après le « # » : elle n'est jamais envoyée à GitHub.
+  (function () {
+    var m = document.getElementById('m');
+    var u = '';
+    try { u = decodeURIComponent(location.hash.slice(1)); } catch (e) {}
+    // Uniquement un fichier Passe-Plat d'un appareil du réseau local
+    var ok = /^http:\/\/([a-z0-9-]+\.local|localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?\/api\/fichier\?/i.test(u);
+    if (!ok) { m.textContent = 'Lien de téléchargement invalide.'; return; }
+    m.innerHTML = '<p>Quand Safari le propose, touchez <b>« Télécharger »</b>.</p>' +
+      '<p class="muted">Le fichier arrive dans l’app <b>Fichiers › Téléchargements</b> (suivi : flèche ⬇ en haut de Safari). ' +
+      'Pour une vidéo ou une photo : ouvrez-la dans Fichiers puis Partager › « Enregistrer la vidéo » / « Enregistrer l’image ».</p>' +
+      '<p class="muted">Gardez l’iPhone / l’iPad allumé et sur le Wi-Fi de la maison pendant le téléchargement.</p>' +
+      '<a class="btn" id="re">Relancer le téléchargement</a>';
+    document.getElementById('re').href = u;
+    location.href = u;
+  })();
+</script>
+</body>
+</html>
