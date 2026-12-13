@@ -1,5 +1,8 @@
 # Nouveautés de Passe-Plat
 
+## 0.1.7
+- iPhone / iPad (appli sur l’écran d’accueil) : « Télécharger » ouvrait une page blanche. Le téléchargement passe maintenant par Safari (fichier rangé dans Fichiers › Téléchargements), avec un bouton 🔗 pour copier le lien si Safari ne s’ouvre pas.
+
 ## 0.1.6
 - Téléphone : en touchant un appareil pour lui envoyer des fichiers, choix entre « Galerie » (photos et vidéos) et « Fichiers » (tout type de fichier).
 

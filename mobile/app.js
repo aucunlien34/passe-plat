@@ -10,6 +10,9 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const ANDROID = /Android/.test(navigator.userAgent);
+// Appli posée sur l'écran d'accueil d'un iPhone/iPad : elle ne sait pas télécharger (page blanche) ;
+// on passe par Safari lui-même grâce à l'adresse « x-safari-http://… » (iOS 17 et plus)
+const IOS_APPLI = IOS && !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches);
 
 const S = { etat: null, pile: [], pages: [], doc: true, file: [], envoiEnCours: null, retires: new Set() };
 
@@ -281,6 +284,7 @@ function majAccueil() {
   const recus = (e.recus || []).filter((x) => !S.retires.has(x.id));
   $('#zRecus').innerHTML = recus.length ? `<h2>À recevoir</h2>` + recus.map(carteRecu).join('') : '';
   $$('[data-voir]').forEach((b) => b.onclick = () => visionner(recus.find((x) => x.id === b.dataset.voir)));
+  $$('[data-lien]').forEach((b) => b.onclick = () => copierLien(b.dataset.lien));
   $$('[data-retirer]').forEach((b) => b.onclick = async () => {
     const x = recus.find((y) => y.id === b.dataset.retirer);
     S.retires.add(x.id);
@@ -318,7 +322,10 @@ function carteRecu(x) {
   const img = EXT_IMG.test(x.nom), vid = EXT_VID.test(x.nom);
   const pret = x.statut === 'livre';
   // iPhone : Safari s'ouvre et propose « Télécharger » (fichier rangé dans Fichiers › Téléchargements)
-  const dl = `<a class="btn ${img || vid ? '' : 'primary'}" href="${esc(urlFichier(x, true))}" ${ANDROID ? 'download="' + esc(x.nom) + '"' : 'target="_blank" rel="noopener"'}>⬇ Télécharger</a>`;
+  const lien = location.origin + urlFichier(x, true);
+  const dl = IOS_APPLI
+    ? `<a class="btn ${img || vid ? '' : 'primary'}" href="${esc('x-safari-' + lien)}">⬇ Télécharger avec Safari</a><button class="mini" data-lien="${esc(lien)}" aria-label="Copier le lien">🔗</button>`
+    : `<a class="btn ${img || vid ? '' : 'primary'}" href="${esc(urlFichier(x, true))}" ${ANDROID ? 'download="' + esc(x.nom) + '"' : 'target="_blank" rel="noopener"'}>⬇ Télécharger</a>`;
   return `<div class="recu ${pret ? 'fait' : ''}">
     <div class="l1">${img ? '🖼' : vid ? '🎬' : '📄'} ${esc(x.nom)}</div>
     <div class="l2">de ${esc(x.deNom)} · ${taille(x.taille)}${pret ? ' · <b>récupéré</b>' : ''}</div>
@@ -328,7 +335,8 @@ function carteRecu(x) {
       ${dl}
       <button class="mini" data-retirer="${esc(x.id)}" aria-label="Retirer">✕</button>
     </div>
-    ${vid && IOS ? '<p class="small muted">Vidéo : ouvrez-la puis touchez Partager › « Enregistrer la vidéo ».</p>' : ''}
+    ${IOS_APPLI ? `<p class="small muted">Le téléchargement s’ouvre dans Safari : touchez « Télécharger », le fichier arrive dans l’app Fichiers › Téléchargements${vid ? ' (puis Partager › « Enregistrer la vidéo » pour la mettre dans Photos)' : img ? ' (puis Partager › « Enregistrer l’image »)' : ''}. Si Safari ne s’ouvre pas : touchez 🔗 et collez le lien dans Safari.</p>`
+      : vid && IOS ? '<p class="small muted">Vidéo : ouvrez-la puis touchez Partager › « Enregistrer la vidéo ».</p>' : ''}
   </div>`;
 }
 
@@ -342,6 +350,17 @@ function visionner(x) {
   v.hidden = false;
   v.className = 'visionneuse';
   $('#fermerVis').onclick = () => { v.hidden = true; v.innerHTML = ''; };
+}
+
+// Copie d'un lien (en http, l'API presse-papiers moderne n'est pas disponible : ancienne méthode)
+function copierLien(t) {
+  const z = document.createElement('textarea');
+  z.value = t; z.setAttribute('readonly', ''); z.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+  document.body.appendChild(z); z.focus(); z.setSelectionRange(0, t.length);
+  let ok = false; try { ok = document.execCommand('copy'); } catch {}
+  document.body.removeChild(z);
+  if (ok) toast('Lien copié : collez-le dans la barre d’adresse de Safari', 3500);
+  else prompt('Copiez ce lien puis collez-le dans Safari :', t);
 }
 
 // ---------------- Envoi de fichiers ----------------
