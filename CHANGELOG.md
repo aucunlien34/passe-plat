@@ -1,5 +1,8 @@
 # Nouveautés de Passe-Plat
 
+## 0.1.6
+- Téléphone : en touchant un appareil pour lui envoyer des fichiers, choix entre « Galerie » (photos et vidéos) et « Fichiers » (tout type de fichier).
+
 ## 0.1.5
 - Téléphone : l’écran reste allumé pendant les envois de fichiers et sur l’écran du scan (plus de mise en veille qui coupe un transfert).
 - Si Passe-Plat passe en arrière-plan pendant un envoi, l’envoi reprend tout seul au retour sur l’appli.

@@ -153,3 +153,7 @@ body.sans-defil { overflow: hidden; }
 .rognage .rg-loupe { position: absolute; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 4px 14px rgba(0,0,0,.6); pointer-events: none; }
 .rognage .rg-bas { display: flex; gap: 8px; padding: 10px 10px calc(env(safe-area-inset-bottom) + 10px); }
 .rognage .rg-bas .btn { flex: 1; padding: 12px 6px; }
+
+/* Choix de la source des fichiers */
+.carte-fiche .sources { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.carte-fiche .sources .tuile { margin: 0; }

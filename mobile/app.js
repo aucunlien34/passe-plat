@@ -345,11 +345,31 @@ function visionner(x) {
 }
 
 // ---------------- Envoi de fichiers ----------------
+// Toucher un appareil : choisir la source (galerie de photos/vidéos ou tous les fichiers)
 function choisirAEnvoyer(dest) {
   if (!dest) return;
+  const v = $('#visionneuse');
+  v.className = 'visionneuse fiche';
+  v.innerHTML = `<div class="carte-fiche">
+    <b>Envoyer à « ${esc(dest.nom)} »</b>
+    <div class="sources">
+      <button class="tuile" id="srcGalerie"><span class="ico">🖼</span><span><b>Galerie</b><span class="muted small">Photos et vidéos du téléphone</span></span></button>
+      <button class="tuile" id="srcFichiers"><span class="ico">📁</span><span><b>Fichiers</b><span class="muted small">Documents, téléchargements, tout type de fichier</span></span></button>
+    </div>
+    <div class="actions"><button class="btn" id="srcNon">Annuler</button></div></div>`;
+  v.hidden = false;
+  const fermer = () => { v.hidden = true; v.innerHTML = ''; v.className = 'visionneuse'; v.onclick = null; };
+  $('#srcNon').onclick = fermer;
+  v.onclick = (e) => { if (e.target === v) fermer(); };
+  // Le sélecteur s'ouvre pendant le toucher (obligatoire sur iPhone)
+  $('#srcGalerie').onclick = () => { fermer(); ouvrirSelecteur(dest, true); };
+  $('#srcFichiers').onclick = () => { fermer(); ouvrirSelecteur(dest, false); };
+}
+function ouvrirSelecteur(dest, galerie) {
   document.querySelectorAll('input.pp-fichier').forEach((x) => x.remove());
   const inp = document.createElement('input');
   inp.type = 'file'; inp.multiple = true; inp.className = 'pp-fichier';
+  if (galerie) inp.accept = 'image/*,video/*'; // Android : ouvre la galerie (sélecteur de photos) ; iPhone : la Photothèque
   inp.style.cssText = 'position:fixed;left:-1000px;top:0;width:1px;height:1px;opacity:0';
   inp.onchange = () => { const f = [...(inp.files || [])]; inp.remove(); if (f.length) confirmerEnvoi(dest, f); };
   document.body.appendChild(inp);
