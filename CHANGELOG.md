@@ -1,5 +1,8 @@
 # Nouveautés de Passe-Plat
 
+## 0.1.8
+- iPhone / iPad : « Télécharger avec Safari » fonctionne désormais (iOS 17 et plus) : Safari s’ouvre via une petite page relais sécurisée, puis télécharge le fichier depuis le PC de la maison.
+
 ## 0.1.7
 - iPhone / iPad (appli sur l’écran d’accueil) : « Télécharger » ouvrait une page blanche. Le téléchargement passe maintenant par Safari (fichier rangé dans Fichiers › Téléchargements), avec un bouton 🔗 pour copier le lien si Safari ne s’ouvre pas.
 

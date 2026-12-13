@@ -11,7 +11,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const ANDROID = /Android/.test(navigator.userAgent);
 // Appli posée sur l'écran d'accueil d'un iPhone/iPad : elle ne sait pas télécharger (page blanche) ;
-// on passe par Safari lui-même grâce à l'adresse « x-safari-http://… » (iOS 17 et plus)
+// on ouvre Safari (« x-safari-https:// », iOS 17 et plus, https seulement) sur une page relais de GitHub Pages
+// qui renvoie vers le fichier sur le PC (adresse après le « # », jamais envoyée à GitHub)
+const RELAIS_DL = 'x-safari-https://aucunlien34.github.io/passe-plat/dl.html?v=2#';
 const IOS_APPLI = IOS && !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches);
 
 const S = { etat: null, pile: [], pages: [], doc: true, file: [], envoiEnCours: null, retires: new Set() };
@@ -324,7 +326,7 @@ function carteRecu(x) {
   // iPhone : Safari s'ouvre et propose « Télécharger » (fichier rangé dans Fichiers › Téléchargements)
   const lien = location.origin + urlFichier(x, true);
   const dl = IOS_APPLI
-    ? `<a class="btn ${img || vid ? '' : 'primary'}" href="${esc('x-safari-' + lien)}">⬇ Télécharger avec Safari</a><button class="mini" data-lien="${esc(lien)}" aria-label="Copier le lien">🔗</button>`
+    ? `<a class="btn ${img || vid ? '' : 'primary'}" href="${esc(RELAIS_DL + encodeURIComponent(lien))}">⬇ Télécharger avec Safari</a><button class="mini" data-lien="${esc(lien)}" aria-label="Copier le lien">🔗</button>`
     : `<a class="btn ${img || vid ? '' : 'primary'}" href="${esc(urlFichier(x, true))}" ${ANDROID ? 'download="' + esc(x.nom) + '"' : 'target="_blank" rel="noopener"'}>⬇ Télécharger</a>`;
   return `<div class="recu ${pret ? 'fait' : ''}">
     <div class="l1">${img ? '🖼' : vid ? '🎬' : '📄'} ${esc(x.nom)}</div>
