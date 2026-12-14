@@ -419,8 +419,8 @@ namespace PassePlat
                 fs.Position = debut;
                 Fichiers.Copier(fs, r.Sortie, n, k => c.Telechargement(e, debut + k, false, d));
                 r.Sortie.Flush();
-                // Dernier octet transmis : le fichier est considéré comme récupéré
-                if (len == 0 || fin == len - 1) c.Telechargement(e, len, true, d);
+                // Récupéré seulement quand toutes les plages du fichier ont été transmises
+                if (c.ToutServi(e, debut, len == 0 ? 0 : fin, len)) c.Telechargement(e, len, true, d);
             }
         }
 

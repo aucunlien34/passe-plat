@@ -367,6 +367,13 @@ function vueParametres() {
       <button class="btn" id="parefeu">Autoriser Passe-Plat dans le pare-feu…</button>
     </section>
     <section class="carte">
+      <h2>Espace disque</h2>
+      <p class="aide">Passe-Plat garde parfois des fichiers sur ce PC : copies de fichiers envoyés d’un téléphone à un autre appareil
+        (effacées un jour après leur récupération, ou au bout de 7 jours), réceptions interrompues, mises à jour téléchargées.
+        Vos fichiers, reçus ou envoyés, ne sont jamais concernés.</p>
+      <div id="cache"><button class="btn" id="cacheVoir">Effacer le cache…</button></div>
+    </section>
+    <section class="carte">
       <h2>Version ${esc(i.version)}</h2>
       <div id="maj"><button class="btn" id="verifier">Rechercher une mise à jour</button> <button class="btn" id="raccourcis">Créer les raccourcis (Bureau, menu Démarrer)</button></div>
       <p class="aide">Fermer la fenêtre laisse Passe-Plat actif pour recevoir les fichiers.
@@ -389,8 +396,43 @@ function vueParametres() {
     toast(r === true ? 'Pare-feu réglé.' : r === 'annule' ? 'Annulé.' : 'Échec : ' + r, r === true ? 'ok' : 'err');
   };
   $('#verifier').onclick = () => verifierMaj(true);
+  $('#cacheVoir').onclick = inventaireCache;
   $('#raccourcis').onclick = async () => { try { await api('app:raccourcis'); toast('Raccourcis créés.', 'ok'); } catch (e) { toast(e.message, 'err'); } };
   $('#quitter').onclick = (e) => { e.preventDefault(); if (confirm("Quitter Passe-Plat ? Ce PC ne recevra plus de fichiers jusqu'à sa réouverture.")) api('app:quitter'); };
+}
+
+// ---------------------------------------------------------------- cache
+const CACHE_TYPES = { transit: 'Copie en transit', orphelin: 'Copie oubliée', partiel: 'Réception interrompue', maj: 'Mise à jour' };
+
+async function inventaireCache() {
+  const z = $('#cache');
+  if (!z) return;
+  z.innerHTML = '<p class="aide">Recherche des fichiers…</p>';
+  let inv;
+  try { inv = await api('cache:inventaire'); } catch (e) { z.innerHTML = '<button class="btn" id="cacheVoir">Effacer le cache…</button>'; $('#cacheVoir').onclick = inventaireCache; return toast(e.message, 'err'); }
+  const l = inv.elements || [];
+  if (!l.length) {
+    z.innerHTML = '<p><b>Rien à effacer</b> : aucun fichier gardé par Passe-Plat sur ce PC.</p><button class="btn" id="cacheVoir">Vérifier à nouveau</button>';
+    $('#cacheVoir').onclick = inventaireCache;
+    return;
+  }
+  const attente = l.filter((x) => x.type === 'transit' && /pas encore/.test(x.detail)).length;
+  z.innerHTML = `<p><b>${l.length} fichier${l.length > 1 ? 's' : ''} seront effacés de ce PC (${taille(inv.total)} libérés) :</b></p>
+    <div class="liste cache">${l.map((x) => `<div class="ligne-cache"><div><b>${esc(x.nom)}</b><div class="aide" style="margin:2px 0 0">${esc(CACHE_TYPES[x.type] || x.type)} · ${esc(x.detail)}</div></div><span>${taille(x.taille)}</span></div>`).join('')}</div>
+    ${attente ? `<div class="notice err" style="margin-top:12px">${attente > 1 ? attente + ' fichiers n’ont' : 'Un fichier n’a'} pas encore été récupéré${attente > 1 ? 's par leur' : ' par son'} destinataire : il${attente > 1 ? 's' : ''} ne pourr${attente > 1 ? 'ont' : 'a'} plus l’être.</div>` : ''}
+    ${inv.transfertsEnCours ? '<p class="aide">Un transfert est en cours : les fichiers qu’il utilise ne sont pas dans la liste.</p>' : ''}
+    <div class="actions"><button class="btn danger" id="cacheOk">Effacer (${taille(inv.total)})</button> <button class="btn" id="cacheNon">Annuler</button></div>`;
+  $('#cacheNon').onclick = () => { z.innerHTML = '<button class="btn" id="cacheVoir">Effacer le cache…</button>'; $('#cacheVoir').onclick = inventaireCache; };
+  $('#cacheOk').onclick = async () => {
+    $('#cacheOk').disabled = true;
+    try {
+      const r = await api('cache:vider', { chemins: l.map((x) => x.chemin) });
+      const ech = r.echecs || [];
+      toast(`${r.supprimes} fichier${r.supprimes > 1 ? 's' : ''} effacé${r.supprimes > 1 ? 's' : ''} : ${taille(r.libere)} libérés.` + (ech.length ? ` ${ech.length} n’ont pas pu l’être (en cours d’utilisation).` : ''), ech.length ? 'err' : 'ok', 6000);
+      z.innerHTML = '<button class="btn" id="cacheVoir">Effacer le cache…</button>'; $('#cacheVoir').onclick = inventaireCache;
+      rafraichir();
+    } catch (e) { toast(e.message, 'err'); $('#cacheOk').disabled = false; }
+  };
 }
 
 // ---------------------------------------------------------------- mises à jour

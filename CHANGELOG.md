@@ -1,5 +1,10 @@
 # Nouveautés de Passe-Plat
 
+## 0.2.1
+- **Effacer le cache** (Paramètres › Espace disque) : liste les fichiers que Passe-Plat garde sur ce PC (copies de fichiers envoyés d’un téléphone à un autre appareil, réceptions interrompues, mises à jour téléchargées), avec leur taille. Rien n’est effacé avant confirmation, et vos fichiers reçus ou envoyés ne sont jamais concernés.
+- Un fichier envoyé à un téléphone n’est plus considéré comme récupéré quand Safari ou un lecteur vidéo n’en a lu que la fin : il faut qu’il ait été lu en entier.
+- Les réceptions interrompues (PC éteint en plein transfert) laissaient un fichier caché, de la taille du fichier entier : il est maintenant effacé automatiquement au bout de 24 h.
+
 ## 0.2.0
 - Plus d’identifiant : **tous les PC et téléphones Passe-Plat du même Wi-Fi se voient** et peuvent s’envoyer des fichiers ou servir de scanner, quel que soit leur propriétaire.
 - Chaque appareil se reconnaît à son nom : pensez à les nommer clairement (ex. « PC du salon », « iPhone de Marion ») dans Paramètres sur le PC, ou ⚙ sur le téléphone.

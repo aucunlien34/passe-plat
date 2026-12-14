@@ -384,6 +384,14 @@ namespace PassePlat
                     }
                 }
                 case "dossier:choisir": return FolderPicker.Pick(Handle, Str(args, "titre") ?? "Choisir un dossier", Str(args, "defaut"));
+                case "cache:inventaire": return await Task.Run(() => coeur.InventaireCache());
+                case "cache:vider":
+                {
+                    var liste = new List<string>();
+                    var en = (args is Dictionary<string, object>) && ((Dictionary<string, object>)args).ContainsKey("chemins") ? ((Dictionary<string, object>)args)["chemins"] as System.Collections.IEnumerable : null;
+                    if (en != null) foreach (object o in en) { string p = o as string; if (!string.IsNullOrEmpty(p)) liste.Add(p); }
+                    return await Task.Run(() => coeur.EffacerCache(liste));
+                }
                 case "envoyer":
                 {
                     var liste = new List<string>(chemins);

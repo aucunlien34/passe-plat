@@ -105,3 +105,11 @@ body.glisse .appareil .cible { border-color: var(--accent); color: var(--accent-
 .toast.ok { background: #276749; }
 .toast.err { background: #9b2c2c; }
 @media (max-width: 860px) { .deux { grid-template-columns: 1fr; } .nav button { padding: 8px 9px; } }
+
+/* Effacer le cache */
+.liste.cache { max-height: 320px; overflow: auto; }
+.ligne-cache { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--line); }
+.ligne-cache:first-child { border-top: 0; }
+.ligne-cache > div { min-width: 0; overflow-wrap: anywhere; }
+.ligne-cache > span { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }

@@ -70,6 +70,8 @@ namespace PassePlat
         public string LivreLe { get; set; }
         public long Fait { get; set; }
         public int Essais { get; set; }
+        // Plages déjà servies au téléphone (non enregistré) : « récupéré » seulement quand tout le fichier a été lu
+        [ScriptIgnore] public List<long[]> Servi = new List<long[]>();
     }
 
     class Histo
@@ -363,6 +365,7 @@ namespace PassePlat
         DateTime dernierVuSauve = DateTime.MinValue;
         Timer saveTimer, menageTimer, livraisonTimer;
         readonly HashSet<string> enCours = new HashSet<string>();
+        DateTime dernierMenagePartiels = DateTime.MinValue;
         readonly Dictionary<string, DateTime> dernierProgres = new Dictionary<string, DateTime>();
 
         public Coeur()
@@ -839,6 +842,26 @@ namespace PassePlat
             lock (gate) return stock.Boite.FirstOrDefault(x => x.Id == id && x.User == u && (x.Dest == d || x.De == d));
         }
 
+        // Plage [debut, fin] entièrement servie : le fichier n'est « récupéré » que lorsque toutes ses plages l'ont été
+        // (Safari et les lecteurs vidéo lisent d'abord la fin du fichier : le dernier octet ne suffit pas)
+        public bool ToutServi(Envoi e, long debut, long fin, long len)
+        {
+            lock (e.Servi)
+            {
+                if (len <= 0) return true;
+                e.Servi.Add(new[] { debut, fin });
+                var t = e.Servi.OrderBy(p => p[0]).ToList();
+                var fus = new List<long[]>();
+                foreach (var p in t)
+                {
+                    if (fus.Count > 0 && p[0] <= fus[fus.Count - 1][1] + 1) fus[fus.Count - 1][1] = Math.Max(fus[fus.Count - 1][1], p[1]);
+                    else fus.Add(new[] { p[0], p[1] });
+                }
+                e.Servi = fus;
+                return fus.Count == 1 && fus[0][0] == 0 && fus[0][1] >= len - 1;
+            }
+        }
+
         public void Telechargement(Envoi e, long fait, bool fin, string d)
         {
             e.Fait = fait;
@@ -880,6 +903,17 @@ namespace PassePlat
             }
             foreach (var e in aSupprimer) if (e.Temporaire) { try { File.Delete(e.Chemin); } catch { } }
             if (aSupprimer.Count > 0) { Modifie(); Emit("etat", null); }
+            // Réceptions interrompues (PC éteint ou appli fermée en plein transfert) : fichiers partiels cachés abandonnés
+            if ((DateTime.UtcNow - dernierMenagePartiels).TotalHours > 6)
+            {
+                dernierMenagePartiels = DateTime.UtcNow;
+                try
+                {
+                    foreach (string f in Partiels())
+                        if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(f)).TotalHours > 24 && !Verrouille(f)) { try { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); } catch { } }
+                }
+                catch { }
+            }
             // Fichiers de transit orphelins
             try
             {
@@ -892,6 +926,137 @@ namespace PassePlat
                 }
             }
             catch { }
+        }
+
+        // ---------------------------------------------------------------- cache (fichiers gardés sur ce PC)
+        // Copies de transit (fichiers d'un téléphone gardés pour un autre appareil), réceptions interrompues
+        // (« ~nom.xxxxxx.partiel », cachés, de la taille du fichier entier) et téléchargements de mise à jour.
+        // Les fichiers d'origine (envoyés depuis ce PC) et les fichiers reçus ne sont jamais concernés.
+        class ElementCache
+        {
+            public string Chemin, Nom, Type, Detail;
+            public long Taille;
+            public Envoi Envoi;
+        }
+
+        public string DossierMisesAJour { get { return Path.Combine(LocalDir, "MisesAJour"); } }
+
+        static bool Verrouille(string f)
+        {
+            try { using (new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None)) return false; }
+            catch (IOException) { return true; }
+            catch { return false; }
+        }
+
+        // Réceptions interrompues (fichiers partiels cachés) dans les dossiers où ce PC reçoit
+        List<string> Partiels()
+        {
+            var res = new List<string>();
+            var vus = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string racine in new[] { DossierReception, DossierScans, TransitDir })
+            {
+                if (string.IsNullOrEmpty(racine) || !Directory.Exists(racine)) continue;
+                var pile = new Stack<KeyValuePair<string, int>>();
+                pile.Push(new KeyValuePair<string, int>(racine, 0));
+                while (pile.Count > 0)
+                {
+                    var d = pile.Pop();
+                    try
+                    {
+                        foreach (string f in Directory.GetFiles(d.Key, "~*.partiel"))
+                            if (vus.Add(Path.GetFullPath(f))) res.Add(f);
+                        if (d.Value < 8)
+                            foreach (string s in Directory.GetDirectories(d.Key))
+                            {
+                                try { if ((File.GetAttributes(s) & FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
+                                pile.Push(new KeyValuePair<string, int>(s, d.Value + 1));
+                            }
+                    }
+                    catch { }
+                }
+            }
+            return res;
+        }
+
+        List<ElementCache> ElementsCache()
+        {
+            var res = new List<ElementCache>();
+            var connus = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<Envoi> temp;
+            lock (gate) temp = stock.Boite.Where(e => e.Temporaire).ToList();
+            HashSet<string> livraisons;
+            lock (enCours) livraisons = new HashSet<string>(enCours);
+            foreach (var e in temp)
+            {
+                FileInfo fi;
+                try { fi = new FileInfo(e.Chemin); } catch { continue; }
+                connus.Add(fi.FullName);
+                if (!fi.Exists || livraisons.Contains(e.Id)) continue;
+                string detail = "De « " + e.DeNom + " » pour « " + e.DestNom + " » : "
+                    + (e.Statut == "livre" ? "déjà récupéré" : "pas encore récupéré (ne pourra plus l'être)");
+                res.Add(new ElementCache { Chemin = fi.FullName, Nom = e.Nom, Taille = fi.Length, Type = "transit", Detail = detail, Envoi = e });
+            }
+            if (Directory.Exists(TransitDir))
+                foreach (string f in Directory.GetFiles(TransitDir))
+                {
+                    var fi = new FileInfo(f);
+                    if (connus.Contains(fi.FullName) || fi.Name.StartsWith("~")) continue;
+                    if ((DateTime.UtcNow - fi.LastWriteTimeUtc).TotalMinutes < 10) continue; // peut-être en cours d'arrivée
+                    res.Add(new ElementCache { Chemin = fi.FullName, Nom = fi.Name, Taille = fi.Length, Type = "orphelin", Detail = "Copie de transit sans envoi associé" });
+                }
+            foreach (string f in Partiels())
+            {
+                var fi = new FileInfo(f);
+                if (Verrouille(f)) continue; // réception en cours
+                string nom = fi.Name.Substring(1);
+                int k = nom.LastIndexOf('.', nom.Length - ".partiel".Length - 1);
+                if (k > 0) nom = nom.Substring(0, k);
+                res.Add(new ElementCache { Chemin = fi.FullName, Nom = nom, Taille = fi.Length, Type = "partiel", Detail = "fichier incomplet et caché, dans " + fi.DirectoryName });
+            }
+            if (Directory.Exists(DossierMisesAJour))
+                foreach (string f in Directory.GetFiles(DossierMisesAJour))
+                {
+                    var fi = new FileInfo(f);
+                    res.Add(new ElementCache { Chemin = fi.FullName, Nom = fi.Name, Taille = fi.Length, Type = "maj", Detail = "Téléchargement de mise à jour" });
+                }
+            return res;
+        }
+
+        static Dictionary<string, object> CacheDict(ElementCache x)
+        {
+            return new Dictionary<string, object> { { "chemin", x.Chemin }, { "nom", x.Nom }, { "taille", x.Taille }, { "type", x.Type }, { "detail", x.Detail } };
+        }
+
+        public Dictionary<string, object> InventaireCache()
+        {
+            var l = ElementsCache();
+            return new Dictionary<string, object> {
+                { "elements", l.Select(x => (object)CacheDict(x)).ToList() }, { "total", l.Sum(x => x.Taille) },
+                { "transfertsEnCours", Actifs },
+            };
+        }
+
+        public Dictionary<string, object> EffacerCache(List<string> chemins)
+        {
+            var choisis = chemins == null ? null : new HashSet<string>(chemins, StringComparer.OrdinalIgnoreCase);
+            long libere = 0; int n = 0;
+            var echecs = new List<object>();
+            foreach (var x in ElementsCache())
+            {
+                if (choisis != null && !choisis.Contains(x.Chemin)) continue;
+                try
+                {
+                    try { File.SetAttributes(x.Chemin, FileAttributes.Normal); } catch { }
+                    File.Delete(x.Chemin);
+                    libere += x.Taille; n++;
+                    if (x.Envoi != null) lock (gate) stock.Boite.Remove(x.Envoi);
+                }
+                catch (Exception ex) { echecs.Add(new Dictionary<string, object> { { "nom", x.Nom }, { "erreur", ex.Message } }); }
+            }
+            Modifie();
+            ViderCache();
+            Emit("etat", null);
+            return new Dictionary<string, object> { { "supprimes", n }, { "libere", libere }, { "echecs", echecs } };
         }
     }
 }
