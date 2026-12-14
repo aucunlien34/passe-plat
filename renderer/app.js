@@ -40,15 +40,15 @@ function aller(vue) {
   $$('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.nav === vue));
   dessiner();
 }
-$$('[data-nav]').forEach((b) => b.onclick = () => { if (S.info && S.info.identifiant) aller(b.dataset.nav); });
+$$('[data-nav]').forEach((b) => b.onclick = () => { if (S.info && S.info.configure) aller(b.dataset.nav); });
 
 function dessiner() {
   if (!S.info) return;
-  if (!S.info.identifiant) return ecranBienvenue();
+  if (!S.info.configure) return ecranBienvenue();
   $('#nav').hidden = false;
   $('#compte').hidden = false;
-  $('#compte').textContent = '👤 ' + S.info.identifiant;
-  $('#compte').title = 'Identifiant de ce PC : tous vos appareils doivent utiliser le même';
+  $('#compte').textContent = '💻 ' + S.info.nomPc;
+  $('#compte').title = 'Nom de ce PC, tel que les autres appareils le voient';
   ({ appareils: vueAppareils, activite: vueActivite, telephone: vueTelephone, parametres: vueParametres }[S.vue] || vueAppareils)();
   bandeau();
 }
@@ -69,7 +69,7 @@ async function chargerEnvois() {
 
 let rafraichEnCours = false;
 async function rafraichir() {
-  if (rafraichEnCours || !S.info || !S.info.identifiant) return;
+  if (rafraichEnCours || !S.info || !S.info.configure) return;
   rafraichEnCours = true;
   try {
     await Promise.all([chargerAnnuaire(), chargerEnvois()]);
@@ -86,35 +86,32 @@ function ecranBienvenue() {
   $('#main').innerHTML = `
     <section class="carte bienvenue">
       <h1>Bienvenue dans Passe-Plat</h1>
-      <p>Passe-Plat envoie des fichiers entre vos PC et vos téléphones, sur le réseau de la maison, et transforme votre téléphone en scanner pour vos PC.</p>
-      <label class="champ"><span>Votre identifiant</span>
-        <input id="ident" maxlength="40" placeholder="ex. votre prénom" autocomplete="off"></label>
-      <p class="aide">Utilisez <b>le même identifiant</b> sur tous vos PC et vos téléphones : ils se retrouvent automatiquement.
-        Les autres membres de la famille choisissent le leur et ne voient pas vos appareils.</p>
+      <p>Passe-Plat envoie des fichiers entre tous les PC et téléphones de la maison qui ont Passe-Plat, sur le même Wi-Fi, et transforme un téléphone en scanner pour les PC.</p>
       <label class="champ"><span>Nom de ce PC</span>
-        <input id="nomPc" maxlength="40" value="${esc(S.info.nomPc)}"></label>
+        <input id="nomPc" maxlength="40" value="${esc(S.info.nomPc)}" placeholder="ex. PC de Marion" autocomplete="off"></label>
+      <p class="aide">C’est ce nom que les autres appareils verront : choisissez-le parlant (ex. « PC du salon », « Portable de Marion »).</p>
       <label class="case"><input type="checkbox" id="auto" checked> Lancer Passe-Plat avec Windows (discrètement, pour recevoir les fichiers)</label>
       <label class="case"><input type="checkbox" id="lnk" checked> Créer un raccourci sur le Bureau et dans le menu Démarrer</label>
       <div class="actions"><button class="btn primaire" id="ok">Commencer</button></div>
     </section>`;
-  setTimeout(() => $('#ident').focus(), 50);
+  setTimeout(() => $('#nomPc').select(), 50);
   const valider = async () => {
     try {
-      S.info = await api('config:save', { identifiant: $('#ident').value, nomPc: $('#nomPc').value, demarrageAuto: $('#auto').checked });
+      S.info = await api('config:save', { nomPc: $('#nomPc').value, demarrageAuto: $('#auto').checked });
       if ($('#lnk').checked) { try { await api('app:raccourcis'); } catch (e) { toast('Raccourcis non créés : ' + e.message, 'err'); } }
       aller('appareils');
       rafraichir();
     } catch (e) { toast(e.message, 'err'); }
   };
   $('#ok').onclick = valider;
-  $('#ident').onkeydown = (e) => { if (e.key === 'Enter') valider(); };
+  $('#nomPc').onkeydown = (e) => { if (e.key === 'Enter') valider(); };
 }
 
 // ---------------------------------------------------------------- appareils
 function vueAppareils() {
   $('#main').innerHTML = `
     <div class="entete-vue">
-      <h1>Mes appareils</h1>
+      <h1>Appareils</h1>
       <button class="btn" id="bScan">📷 Scanner avec mon téléphone</button>
     </div>
     <div id="scanZone"></div>
@@ -135,8 +132,8 @@ function majAppareils() {
       grille.innerHTML = autres.length ? autres.map(carte).join('') : `
         <div class="vide">
           <p><b>Aucun autre appareil pour l'instant.</b></p>
-          <p>Installez Passe-Plat sur vos autres PC avec l'identifiant <b>${esc(S.info.identifiant)}</b>,
-          et <a href="#" id="lienTel">ajoutez votre téléphone</a>.</p>
+          <p>Installez Passe-Plat sur les autres PC de la maison (même Wi-Fi),
+          et <a href="#" id="lienTel">ajoutez les téléphones</a>.</p>
         </div>`;
       $$('.appareil', grille).forEach(brancherCarte);
       const l = $('#lienTel'); if (l) l.onclick = (e) => { e.preventDefault(); aller('telephone'); };
@@ -329,12 +326,12 @@ function vueTelephone() {
         <ol class="etapes">
           <li>Connectez le téléphone au <b>Wi-Fi de la maison</b>.</li>
           <li>Visez ce QR code avec l'<b>appareil photo</b> du téléphone, puis touchez le lien.</li>
-          <li>L'identifiant <b>${esc(S.info.identifiant)}</b> est déjà rempli : donnez un nom au téléphone et validez.</li>
+          <li>Donnez un nom au téléphone (ex. « iPhone de Marion ») et validez.</li>
           <li>Ajoutez l'appli à l'écran d'accueil :
             <ul><li><b>iPhone</b> (Safari) : bouton <b>Partager</b> › <b>« Sur l'écran d'accueil »</b>.</li>
             <li><b>Android</b> (Chrome) : menu <b>⋮</b> › <b>« Ajouter à l'écran d'accueil »</b>.</li></ul></li>
         </ol>
-        <p class="aide">Ajoutez de la même façon les téléphones de vos proches… avec <b>leur</b> identifiant (à changer sur le téléphone) : ils ne verront pas vos appareils.</p>
+        <p class="aide">Ajoutez de la même façon tous les téléphones de la maison : tous les appareils Passe-Plat du Wi-Fi se voient et peuvent s’envoyer des fichiers.</p>
       </section>
       <section class="carte centre">
         <div class="qr" id="qr">${principale ? qrSvg(principale) : ''}</div>
@@ -354,9 +351,8 @@ function vueParametres() {
   $('#main').innerHTML = `
     <div class="entete-vue"><h1>Paramètres</h1></div>
     <section class="carte">
-      <label class="champ"><span>Identifiant</span><input id="ident" maxlength="40" value="${esc(i.identifiant)}"></label>
-      <p class="aide">Le même sur tous vos appareils. En le changeant, ce PC rejoint les appareils de l'autre identifiant.</p>
       <label class="champ"><span>Nom de ce PC</span><input id="nomPc" maxlength="40" value="${esc(i.nomPc)}"></label>
+      <p class="aide">Le nom que voient les autres appareils de la maison.</p>
       <label class="champ"><span>Fichiers reçus</span>
         <div class="ligne-champ"><input id="dRec" value="${esc(i.dossierReception)}" readonly><button class="btn" id="chRec">Changer…</button></div></label>
       <label class="champ"><span>Documents scannés (PDF)</span>
@@ -381,7 +377,7 @@ function vueParametres() {
   $('#chScan').onclick = async () => { const d = await api('dossier:choisir', { titre: 'Dossier des documents scannés', defaut: i.dossierScans }); if (d) { dScan = d; $('#dScan').value = d; } };
   $('#enreg').onclick = async () => {
     try {
-      S.info = await api('config:save', { identifiant: $('#ident').value, nomPc: $('#nomPc').value, dossierReception: dRec || '', dossierScans: dScan || '', demarrageAuto: $('#auto').checked });
+      S.info = await api('config:save', { nomPc: $('#nomPc').value, dossierReception: dRec || '', dossierScans: dScan || '', demarrageAuto: $('#auto').checked });
       toast('Enregistré.', 'ok');
       S.annuaire = null;
       dessiner();

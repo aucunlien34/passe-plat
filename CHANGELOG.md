@@ -1,5 +1,10 @@
 # Nouveautés de Passe-Plat
 
+## 0.2.0
+- Plus d’identifiant : **tous les PC et téléphones Passe-Plat du même Wi-Fi se voient** et peuvent s’envoyer des fichiers ou servir de scanner, quel que soit leur propriétaire.
+- Chaque appareil se reconnaît à son nom : pensez à les nommer clairement (ex. « PC du salon », « iPhone de Marion ») dans Paramètres sur le PC, ou ⚙ sur le téléphone.
+- Les autres PC apparaissent dès qu’ils sont eux aussi passés en 0.2.0 (mise à jour automatique).
+
 ## 0.1.8
 - iPhone / iPad : « Télécharger avec Safari » fonctionne désormais (iOS 17 et plus) : Safari s’ouvre via une petite page relais sécurisée, puis télécharge le fichier depuis le PC de la maison.
 

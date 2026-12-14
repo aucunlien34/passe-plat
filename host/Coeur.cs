@@ -21,7 +21,8 @@ namespace PassePlat
     class Config
     {
         public string PcId { get; set; }
-        public string Identifiant { get; set; }
+        public string Identifiant { get; set; }   // ancien compte (avant 0.2.0) : ne sert plus
+        public bool Configure { get; set; }
         public string NomPc { get; set; }
         public string DossierReception { get; set; }
         public string DossierScans { get; set; }
@@ -116,6 +117,9 @@ namespace PassePlat
             using (var h = SHA256.Create())
                 return BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes("passe-plat|" + n))).Replace("-", "").Substring(0, 20).ToLowerInvariant();
         }
+
+        // Depuis 0.2.0 : un seul groupe, tous les appareils Passe-Plat du réseau se voient
+        public static readonly string Commun = Hash("tous les appareils du reseau");
 
         public static string NouvelId() { return Guid.NewGuid().ToString("N").Substring(0, 16); }
 
@@ -400,6 +404,9 @@ namespace PassePlat
             if (stock.Historique == null) stock.Historique = new List<Histo>();
             // Envoi interrompu par la fermeture : repart au début
             foreach (var e in stock.Boite) if (e.Statut == "attente") e.Fait = 0;
+            // Avant 0.2.0, chaque identifiant formait un groupe à part : tout rejoint le groupe commun
+            foreach (var e in stock.Boite) e.User = Ident.Commun;
+            foreach (var t in stock.Telephones) t.User = Ident.Commun;
         }
 
         public void SauverConfig()
@@ -417,7 +424,7 @@ namespace PassePlat
         void Modifie() { sale = true; }
 
         public string PcId { get { return Cfg.PcId; } }
-        public string MonUser { get { return Ident.Hash(Cfg.Identifiant); } }
+        public string MonUser { get { return Ident.Commun; } }
         public string NomPc { get { return string.IsNullOrWhiteSpace(Cfg.NomPc) ? Environment.MachineName : Cfg.NomPc.Trim(); } }
         public string DossierReception { get { return string.IsNullOrWhiteSpace(Cfg.DossierReception) ? Dossiers.Telechargements() : Cfg.DossierReception; } }
         public string DossierScans { get { return string.IsNullOrWhiteSpace(Cfg.DossierScans) ? Dossiers.Bureau() : Cfg.DossierScans; } }

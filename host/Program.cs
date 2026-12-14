@@ -335,7 +335,7 @@ namespace PassePlat
         {
             string nom = mdns != null && mdns.Erreur == null ? mdns.Nom : null;
             var adresses = coeur.Test ? new List<string> { "127.0.0.1" } : Reseau.Adresses();
-            string q = "?u=" + Uri.EscapeDataString(coeur.Cfg.Identifiant ?? "");
+            string q = "";
             var urls = new List<string>();
             if (nom != null) urls.Add("http://" + nom + ":" + net.TcpPort + "/" + q);
             urls.AddRange(adresses.Select(a => "http://" + a + ":" + net.TcpPort + "/" + q));
@@ -345,7 +345,7 @@ namespace PassePlat
             if (mdns != null && mdns.Erreur != null) erreurs.Add(mdns.Erreur);
             return new Dictionary<string, object> {
                 { "version", AppVersion.Value }, { "machine", Environment.MachineName }, { "pcId", coeur.PcId },
-                { "identifiant", coeur.Cfg.Identifiant ?? "" }, { "nomPc", coeur.NomPc }, { "nomPcSaisi", coeur.Cfg.NomPc ?? "" },
+                { "configure", coeur.Cfg.Configure || !string.IsNullOrEmpty(coeur.Cfg.Identifiant) }, { "nomPc", coeur.NomPc }, { "nomPcSaisi", coeur.Cfg.NomPc ?? "" },
                 { "dossierReception", coeur.DossierReception }, { "dossierScans", coeur.DossierScans },
                 { "dossierReceptionSaisi", coeur.Cfg.DossierReception ?? "" }, { "dossierScansSaisi", coeur.Cfg.DossierScans ?? "" },
                 { "demarrageAuto", coeur.Cfg.DemarrageAuto }, { "port", net.TcpPort }, { "nomReseau", nom ?? "" },
@@ -360,10 +360,7 @@ namespace PassePlat
                 case "app:info": return Info();
                 case "config:save":
                 {
-                    string ident = (Str(args, "identifiant") ?? "").Trim();
-                    if (Ident.Normaliser(ident) == "") throw new Exception("Choisissez un identifiant.");
-                    if (ident.Length > 40) throw new Exception("Identifiant trop long (40 caractères au plus).");
-                    coeur.Cfg.Identifiant = ident;
+                    coeur.Cfg.Configure = true;
                     string nomPc = (Str(args, "nomPc") ?? "").Trim();
                     coeur.Cfg.NomPc = nomPc == "" || nomPc == Environment.MachineName ? null : (nomPc.Length > 40 ? nomPc.Substring(0, 40) : nomPc);
                     if (Str(args, "dossierReception") != null) coeur.Cfg.DossierReception = Str(args, "dossierReception") == "" ? null : Str(args, "dossierReception");

@@ -1,6 +1,6 @@
 // Passe-Plat — application du téléphone (servie par un PC de la maison, installable sur l'écran d'accueil).
 //  - Recevoir : fichiers envoyés à ce téléphone (gardés par un PC jusqu'à leur récupération).
-//  - Envoyer : vers un PC ou un autre téléphone du même identifiant. Les fichiers partent en flux
+//  - Envoyer : vers n'importe quel PC ou téléphone Passe-Plat du même Wi-Fi. Les fichiers partent en flux
 //    (aucune limite de taille ; rien n'est chargé en mémoire).
 //  - Scanner : pages photographiées → PDF créé sur le PC choisi.
 'use strict';
@@ -27,7 +27,7 @@ function taille(n) {
 }
 
 // ---------------- Identité de ce téléphone ----------------
-// Gardée dans le stockage local ET dans l'adresse (?u=…&d=…&n=…) : sur iPhone, l'appli ajoutée à
+// Gardée dans le stockage local ET dans l'adresse (?d=…&n=…) : sur iPhone, l'appli ajoutée à
 // l'écran d'accueil a son propre stockage, séparé de Safari ; l'adresse enregistrée contient l'identité.
 const K = { u: 'pp-ident', d: 'pp-appareil', n: 'pp-nom' };
 function lire(k) {
@@ -37,9 +37,10 @@ function lire(k) {
   return v || q || '';
 }
 function moi() { return { u: lire('u'), d: lire('d'), n: lire('n') }; }
-function enregistrerMoi(u, d, n) {
-  try { localStorage.setItem(K.u, u); localStorage.setItem(K.d, d); localStorage.setItem(K.n, n); } catch {}
-  history.replaceState(null, '', location.pathname + '?u=' + encodeURIComponent(u) + '&d=' + encodeURIComponent(d) + '&n=' + encodeURIComponent(n));
+// (l'identifiant « u » des versions avant 0.2.0 n'est plus utilisé : tous les appareils se voient)
+function enregistrerMoi(d, n) {
+  try { localStorage.setItem(K.d, d); localStorage.setItem(K.n, n); } catch {}
+  history.replaceState(null, '', location.pathname + '?d=' + encodeURIComponent(d) + '&n=' + encodeURIComponent(n));
 }
 function nouvelId() {
   const a = new Uint8Array(8);
@@ -146,8 +147,8 @@ $('#reglages').onclick = () => aller(ecranReglages);
 async function demarrer() {
   clearTimeout(S.relance);
   const m = moi();
-  if (!m.u || !m.d) return ecranInscription();
-  enregistrerMoi(m.u, m.d, m.n);
+  if (!m.d || !m.n) return ecranInscription();
+  enregistrerMoi(m.d, m.n);
   if (await charger()) {
     S.pile = []; aller(accueil);
     if (await restaurerScan()) { aller(ecranScan); toast('Pages du scan récupérées', 2500); }
@@ -209,29 +210,27 @@ function nomParDefaut() { return IOS ? (/iPad/.test(navigator.userAgent) ? 'iPad
 function formulaireIdentite(bouton) {
   const m = moi();
   return `
-    <label class="lib">Votre identifiant</label>
-    <input class="champ" id="ident" value="${esc(m.u)}" maxlength="40" autocomplete="off" autocapitalize="none" placeholder="ex. votre prénom">
-    <p class="small muted" style="margin-top:0">Le même que sur vos PC : vous ne voyez que vos appareils.</p>
     <label class="lib">Nom de ce téléphone</label>
-    <input class="champ" id="nomTel" value="${esc(m.n || nomParDefaut())}" maxlength="40" autocomplete="off">
+    <input class="champ" id="nomTel" value="${esc(m.n)}" maxlength="40" autocomplete="off" placeholder="ex. ${esc(nomParDefaut())} de Marion">
+    <p class="small muted" style="margin-top:0">C’est le nom que verront les autres appareils de la maison.</p>
     <button class="btn primary large" id="valider">${bouton}</button>`;
 }
 
 function lireFormulaire() {
-  const u = $('#ident').value.trim(), n = $('#nomTel').value.trim() || nomParDefaut();
-  if (!u) { toast('Indiquez votre identifiant.'); return null; }
-  return { u, n };
+  const n = $('#nomTel').value.trim();
+  if (!n) { toast('Donnez un nom à ce téléphone.'); return null; }
+  return { n };
 }
 
 function ecranInscription() {
   entete('Bienvenue');
   $('#ecran').innerHTML = `<div class="centre"><img src="icon-192.png" class="logo" alt=""></div>
-    <p>Passe-Plat échange des fichiers entre vos PC et vos téléphones à la maison, et sert de scanner pour vos PC.</p>
+    <p>Passe-Plat échange des fichiers entre tous les PC et téléphones de la maison (même Wi-Fi), et sert de scanner pour les PC.</p>
     ${formulaireIdentite('Continuer')}`;
   $('#valider').onclick = () => {
     const f = lireFormulaire();
     if (!f) return;
-    enregistrerMoi(f.u, moi().d || nouvelId(), f.n);
+    enregistrerMoi(moi().d || nouvelId(), f.n);
     ecranInstaller();
   };
 }
@@ -257,7 +256,7 @@ function ecranReglages() {
   $('#valider').onclick = async () => {
     const f = lireFormulaire();
     if (!f) return;
-    enregistrerMoi(f.u, moi().d, f.n);
+    enregistrerMoi(moi().d, f.n);
     S.etat = null;
     toast('Enregistré.');
     await demarrer();
@@ -268,7 +267,7 @@ function ecranReglages() {
 // ---------------- Accueil ----------------
 function accueil() {
   const m = moi();
-  entete('Passe-Plat', m.n + ' · ' + m.u, false, true);
+  entete('Passe-Plat', m.n, false, true);
   $('#ecran').innerHTML = '<div id="zScans"></div><div id="zRecus"></div><div id="zEnvoyer"></div><div id="zAttente"></div>';
   majAccueil();
 }
@@ -300,7 +299,7 @@ function majAccueil() {
     ${autres.length ? `<div class="appareils">${autres.map((a) => `<button class="appareil ${a.enLigne ? 'on' : ''}" data-dest="${esc(a.id)}">
       <span class="ico">${a.type === 'pc' ? '💻' : '📱'}</span><b>${esc(a.nom)}</b>
       <span class="small muted"><i></i>${a.type === 'pc' ? (a.enLigne ? 'allumé' : 'éteint') : (a.enLigne ? 'appli ouverte' : 'à l’ouverture')}</span></button>`).join('')}</div>`
-      : `<div class="vide">Aucun autre appareil avec l’identifiant « ${esc(m.u)} ».<br><span class="small">Installez Passe-Plat sur vos PC avec ce même identifiant.</span></div>`}
+      : `<div class="vide">Aucun autre appareil Passe-Plat sur ce Wi-Fi pour l’instant.<br><span class="small">Installez Passe-Plat sur les autres PC et téléphones de la maison.</span></div>`}
     <button class="tuile" id="tScan"><span class="ico">📄</span><span><b>Scanner un document vers un PC</b>
       <span class="muted small">Photographiez les pages : le PDF est créé sur le PC</span></span></button>`;
   $$('[data-dest]').forEach((b) => b.onclick = () => choisirAEnvoyer(autres.find((a) => a.id === b.dataset.dest)));

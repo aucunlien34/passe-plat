@@ -308,8 +308,7 @@ namespace PassePlat
             if (ident == "") ident = r.P("u");
             if (d == "") d = r.P("d");
             if (nom == "") nom = r.P("n");
-            string u = Ident.Hash(ident);
-            if (u == "") throw new HttpErreur(401, "Identifiant manquant.");
+            string u = Ident.Commun; // tous les appareils du réseau se voient (l'identifiant envoyé par les anciennes versions est ignoré)
             if (!Ident.IdValide(d)) throw new HttpErreur(401, "Appareil non reconnu.");
             c.NoterTelephone(u, d, nom);
 
