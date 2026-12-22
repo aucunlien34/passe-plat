@@ -6,7 +6,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const api = window.api.call;
 
-const S = { vue: 'appareils', info: null, annuaire: null, envois: null, receptions: new Map(), scanAttente: false };
+const S = { vue: 'appareils', info: null, annuaire: null, envois: null, reseaux: null, receptions: new Map(), scanAttente: false };
 
 function taille(n) {
   n = Number(n) || 0;
@@ -55,8 +55,37 @@ function dessiner() {
 
 function bandeau() {
   const e = (S.info.erreurs || []);
-  $('#bandeau').innerHTML = e.length ? `<div class="notice err">${e.map(esc).join('<br>')}</div>` : '';
+  const r = S.reseaux;
+  const inconnus = r ? r.reseaux.filter((x) => x.connecte && x.etat === 'attente') : [];
+  const refuses = r && !r.connecteOk && !r.connecteAttente ? r.reseaux.filter((x) => x.connecte && x.etat === 'non') : [];
+  $('#bandeau').innerHTML = (e.length ? `<div class="notice err">${e.map(esc).join('<br>')}</div>` : '')
+    + inconnus.map((x) => `<div class="notice reseau"><span><b>Nouveau réseau : ${esc(x.nom)}</b><br>Passe-Plat y reste <b>invisible</b> (téléphones et autres PC ne le voient pas) tant que vous ne l’avez pas autorisé.
+      Autorisez uniquement le réseau de la maison, jamais celui d’un hôtel, d’une gare ou d’un lieu public.</span>
+      <span class="boutons"><button class="btn primaire petit" data-reseau-ok="${esc(x.cle)}">C’est le réseau de la maison : autoriser</button> <button class="btn petit" data-reseau-non="${esc(x.cle)}">Rester invisible</button></span></div>`).join('')
+    + refuses.map((x) => `<div class="notice">Passe-Plat est invisible sur ce réseau (${esc(x.nom)}). <a href="#" data-reseau-ok="${esc(x.cle)}">Autoriser ce réseau</a></div>`).join('');
+  $$('[data-reseau-ok]', $('#bandeau')).forEach((b) => b.onclick = (ev) => { ev.preventDefault(); choisirReseau(b.dataset.reseauOk, true); });
+  $$('[data-reseau-non]', $('#bandeau')).forEach((b) => b.onclick = () => choisirReseau(b.dataset.reseauNon, false));
 }
+
+async function chargerReseaux() {
+  try { S.reseaux = await api('reseaux'); } catch (e) { console.warn(e); }
+}
+async function choisirReseau(cle, ok) {
+  try {
+    S.reseaux = await api('reseau:choisir', { cle, ok });
+    await chargerInfo();
+    toast(ok ? 'Réseau autorisé : les appareils de la maison voient ce PC.' : 'Passe-Plat reste invisible sur ce réseau.', 'ok');
+    dessiner();
+  } catch (e) { toast(e.message, 'err'); }
+}
+async function majReseaux() {
+  await Promise.all([chargerReseaux(), chargerInfo()]);
+  if (!S.info || !S.info.configure) return;
+  const saisie = document.activeElement && document.activeElement.tagName === 'INPUT';
+  if ((S.vue === 'parametres' || S.vue === 'telephone') && !saisie) dessiner(); else bandeau();
+}
+window.addEventListener('pp:reseau', majReseaux);
+window.addEventListener('pp:reseaux', majReseaux);
 
 // ---------------------------------------------------------------- chargement
 async function chargerInfo() { S.info = await api('app:info'); }
@@ -72,7 +101,9 @@ async function rafraichir() {
   if (rafraichEnCours || !S.info || !S.info.configure) return;
   rafraichEnCours = true;
   try {
-    await Promise.all([chargerAnnuaire(), chargerEnvois()]);
+    const avant = JSON.stringify(S.reseaux);
+    await Promise.all([chargerAnnuaire(), chargerEnvois(), chargerReseaux()]);
+    if (JSON.stringify(S.reseaux) !== avant) bandeau();
     if (S.vue === 'appareils') majAppareils();
     if (S.vue === 'activite') vueActivite();
   } finally { rafraichEnCours = false; }
@@ -90,6 +121,9 @@ function ecranBienvenue() {
       <label class="champ"><span>Nom de ce PC</span>
         <input id="nomPc" maxlength="40" value="${esc(S.info.nomPc)}" placeholder="ex. PC de Marion" autocomplete="off"></label>
       <p class="aide">C’est ce nom que les autres appareils verront : choisissez-le parlant (ex. « PC du salon », « Portable de Marion »).</p>
+      <label class="champ"><span>Code famille (facultatif, recommandé)</span>
+        <input id="code" maxlength="40" value="${esc(S.info.code || '')}" placeholder="ex. un mot connu de toute la famille" autocomplete="off"></label>
+      <p class="aide">Le même code sur tous les PC de la maison ; il sera demandé une fois sur chaque téléphone. Sans ce code, un appareil du Wi-Fi (invité, voisin…) ne voit pas vos PC.</p>
       <label class="case"><input type="checkbox" id="auto" checked> Lancer Passe-Plat avec Windows (discrètement, pour recevoir les fichiers)</label>
       <label class="case"><input type="checkbox" id="lnk" checked> Créer un raccourci sur le Bureau et dans le menu Démarrer</label>
       <div class="actions"><button class="btn primaire" id="ok">Commencer</button></div>
@@ -97,7 +131,9 @@ function ecranBienvenue() {
   setTimeout(() => $('#nomPc').select(), 50);
   const valider = async () => {
     try {
+      const code = $('#code').value;
       S.info = await api('config:save', { nomPc: $('#nomPc').value, demarrageAuto: $('#auto').checked });
+      if (code.trim()) S.info = await api('code:save', { code });
       if ($('#lnk').checked) { try { await api('app:raccourcis'); } catch (e) { toast('Raccourcis non créés : ' + e.message, 'err'); } }
       aller('appareils');
       rafraichir();
@@ -319,6 +355,12 @@ const qrSvg = (u) => { const q = qrcode(0, 'M'); q.addData(u); q.make(); return 
 function vueTelephone() {
   const urls = S.info.urls || [];
   const principale = urls[0] || '';
+  if (S.reseaux && !S.reseaux.connecteOk) {
+    $('#main').innerHTML = `<div class="entete-vue"><h1>Ajouter un téléphone</h1></div>
+      <div class="notice err">Ce PC est connecté à un réseau qui n’est pas autorisé : les téléphones ne peuvent pas le joindre.
+        Autorisez le réseau de la maison (bandeau ci-dessus, ou Paramètres › Sécurité).</div>`;
+    return;
+  }
   $('#main').innerHTML = `
     <div class="entete-vue"><h1>Ajouter un téléphone</h1></div>
     <div class="deux">
@@ -332,6 +374,7 @@ function vueTelephone() {
             <li><b>Android</b> (Chrome) : menu <b>⋮</b> › <b>« Ajouter à l'écran d'accueil »</b>.</li></ul></li>
         </ol>
         <p class="aide">Ajoutez de la même façon tous les téléphones de la maison : tous les appareils Passe-Plat du Wi-Fi se voient et peuvent s’envoyer des fichiers.</p>
+        ${S.info.code ? `<p class="aide">Le QR code contient le <b>code famille</b> : le téléphone le retient tout seul. Si vous tapez l’adresse à la main, le code « <b>${esc(S.info.code)}</b> » sera demandé.</p>` : ''}
       </section>
       <section class="carte centre">
         <div class="qr" id="qr">${principale ? qrSvg(principale) : ''}</div>
@@ -366,6 +409,18 @@ function vueParametres() {
       <p class="aide">Si les autres appareils ne voient pas ce PC, le pare-feu de Windows bloque peut-être Passe-Plat.</p>
       <button class="btn" id="parefeu">Autoriser Passe-Plat dans le pare-feu…</button>
     </section>
+    <section class="carte" id="securite">
+      <h2>Sécurité</h2>
+      <label class="champ"><span>Code famille</span>
+        <div class="ligne-champ"><input id="code" maxlength="40" value="${esc(i.code || '')}" placeholder="aucun code" autocomplete="off"><button class="btn" id="enregCode">Enregistrer le code</button></div></label>
+      <p class="aide">Avec un code, seuls les appareils qui le connaissent voient ce PC : un invité ou un voisin sur votre Wi-Fi ne peut ni vous envoyer de fichiers ni récupérer les vôtres.
+        Mettez <b>le même code sur tous les PC</b> de la maison ; chaque téléphone le demande une fois (il est aussi dans le QR code de « Ajouter un téléphone »).
+        Espaces, accents et majuscules ne comptent pas : « Les Martin » = « lesmartin ».</p>
+      ${S.reseaux && S.reseaux.autresCode.length ? `<div class="notice err">Ces PC ont Passe-Plat avec un autre code famille (ou sans code) et ne sont donc pas visibles : <b>${S.reseaux.autresCode.map(esc).join(', ')}</b>. Mettez le même code partout.</div>` : ''}
+      <h3>Réseaux</h3>
+      <p class="aide">Passe-Plat ne répond que sur les réseaux autorisés. Ailleurs (hôtel, gare, école, lieu public), ce PC est invisible : personne ne peut lui envoyer de fichiers ni le joindre.</p>
+      <div class="liste reseaux">${(S.reseaux ? S.reseaux.reseaux : []).map(ligneReseau).join('') || '<p class="aide">Aucun réseau détecté.</p>'}</div>
+    </section>
     <section class="carte">
       <h2>Espace disque</h2>
       <p class="aide">Passe-Plat garde parfois des fichiers sur ce PC : copies de fichiers envoyés d’un téléphone à un autre appareil
@@ -396,9 +451,31 @@ function vueParametres() {
     toast(r === true ? 'Pare-feu réglé.' : r === 'annule' ? 'Annulé.' : 'Échec : ' + r, r === true ? 'ok' : 'err');
   };
   $('#verifier').onclick = () => verifierMaj(true);
+  $('#enregCode').onclick = async () => {
+    const code = $('#code').value;
+    if (S.info.code && !code.trim() && !confirm('Supprimer le code famille ? Tout appareil du réseau pourra de nouveau voir ce PC.')) return;
+    try {
+      S.info = await api('code:save', { code });
+      toast(S.info.code ? 'Code famille enregistré : « ' + S.info.code + ' ». Mettez le même sur les autres PC.' : 'Code famille supprimé.', 'ok', 6000);
+      S.annuaire = null;
+      await chargerReseaux();
+      dessiner();
+      rafraichir();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  $$('[data-r-ok]').forEach((b) => b.onclick = () => choisirReseau(b.dataset.rOk, true));
+  $$('[data-r-non]').forEach((b) => b.onclick = () => choisirReseau(b.dataset.rNon, false));
+  $$('[data-r-oubli]').forEach((b) => b.onclick = async () => { try { S.reseaux = await api('reseau:oublier', { cle: b.dataset.rOubli }); dessiner(); } catch (e) { toast(e.message, 'err'); } });
   $('#cacheVoir').onclick = inventaireCache;
   $('#raccourcis').onclick = async () => { try { await api('app:raccourcis'); toast('Raccourcis créés.', 'ok'); } catch (e) { toast(e.message, 'err'); } };
   $('#quitter').onclick = (e) => { e.preventDefault(); if (confirm("Quitter Passe-Plat ? Ce PC ne recevra plus de fichiers jusqu'à sa réouverture.")) api('app:quitter'); };
+}
+
+function ligneReseau(x) {
+  const etat = x.etat === 'ok' ? '✅ Autorisé' : x.etat === 'non' ? '⛔ Invisible' : '❔ En attente de votre choix (invisible)';
+  const bouton = x.etat !== 'ok' ? `<button class="btn petit" data-r-ok="${esc(x.cle)}">Autoriser</button>` : `<button class="btn petit" data-r-non="${esc(x.cle)}">Rendre invisible</button>`;
+  const oubli = x.connecte ? '' : ` <button class="btn petit discret" data-r-oubli="${esc(x.cle)}" title="Oublier ce réseau">✕</button>`;
+  return `<div class="ligne-reseau"><div><b>${esc(x.nom)}</b>${x.connecte ? ' <span class="tag">connecté</span>' : ''}<div class="aide" style="margin:2px 0 0">${etat}</div></div><span>${bouton}${oubli}</span></div>`;
 }
 
 // ---------------------------------------------------------------- cache
@@ -453,6 +530,7 @@ async function verifierMaj(manuel) {
 // ---------------------------------------------------------------- démarrage
 (async function () {
   try { await chargerInfo(); } catch (e) { $('#main').innerHTML = `<div class="notice err">${esc(e.message)}</div>`; return; }
+  await chargerReseaux();
   dessiner();
   rafraichir();
   setTimeout(() => verifierMaj(false), 4000);

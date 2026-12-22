@@ -4,7 +4,12 @@ Transferts de fichiers à la maison entre PC Windows et téléphones (iPhone, An
 
 ## Fonctionnement
 
-- **Appareils** : depuis 0.2.0, tous les PC et téléphones Passe-Plat du même réseau Wi-Fi se voient et peuvent s'échanger des fichiers (plus d'identifiant ; chacun se repère au nom des appareils, ex. « iPhone de Marion »). Les annonces portent une valeur de groupe fixe (`Ident.Commun`) ; l'identifiant envoyé par les anciennes versions est ignoré. Pas de mot de passe : contexte familial.
+- **Appareils** : depuis 0.2.0, tous les PC et téléphones Passe-Plat du même réseau Wi-Fi se voient et peuvent s'échanger des fichiers (plus d'identifiant ; chacun se repère au nom des appareils, ex. « iPhone de Marion »). Les annonces portent une valeur de groupe (`Ident.Commun`, ou `Ident.Groupe(code)` avec un code famille) ; l'identifiant envoyé par les anciennes versions est ignoré.
+- **Sécurité (0.3.0)** :
+  - *Réseaux de confiance* (`Confiance.cs`) : un réseau est reconnu à l'adresse MAC de sa passerelle (box). Connexions TCP, annonces UDP et réponses mDNS ne sont acceptées / émises que sur les réseaux approuvés (sinon connexion fermée sans réponse). Nouveau réseau : bandeau + notification ; les réseaux du moment sont approuvés au premier lancement de la 0.3.0. Loopback toujours accepté.
+  - *Code famille* (facultatif) : exigé pour `/api/*` et `/pc/*` (en-tête `X-PP-Cle`, ou `k=` dans l'adresse pour les liens ouverts par Safari ; 401 `{cle:true}` sinon). Normalisé (sans espaces, accents ni majuscules). Il est mis dans le QR code (`?k=`) ; le téléphone le garde en stockage local et dans l'adresse. Les PC d'un autre code ne sont ni affichés ni contactés, et sont signalés dans Paramètres › Sécurité. Le code circule en clair (HTTP) : il écarte les invités et voisins, pas quelqu'un qui espionne le Wi-Fi.
+  - Ouverture automatique d'un scan demandé : seulement si extension `.pdf` ET contenu `%PDF-`.
+  - Fichiers reçus marqués « Mark of the Web » (flux `Zone.Identifier`, ZoneId=3).
 - **Découverte des PC** : annonce UDP en diffusion, port 47829, toutes les 30 s.
 - **Échanges** : HTTP sur le port TCP 47830 (même port pour l'appli mobile et entre PC). Les fichiers circulent **en flux** dans les deux sens : aucune limite de taille (testé à 4,3 Gio, contenu vérifié par SHA-256), rien n'est chargé en mémoire, espace disque vérifié avant réception, fichier partiel caché supprimé si la connexion coupe, reprise par plages (`Range`) pour les téléchargements.
 - **N'importe quel PC sert de relais** au téléphone, même celui d'un autre membre de la famille : il interroge les autres PC (`/pc/presence`) et relaie envois et téléchargements.

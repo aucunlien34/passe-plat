@@ -113,3 +113,10 @@ body.glisse .appareil .cible { border-color: var(--accent); color: var(--accent-
 .ligne-cache > div { min-width: 0; overflow-wrap: anywhere; }
 .ligne-cache > span { flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.ligne-reseau { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--line); }
+.ligne-reseau:first-child { border-top: 0; }
+.ligne-reseau > div { min-width: 0; overflow-wrap: anywhere; }
+.ligne-reseau > span { flex-shrink: 0; display: flex; gap: 6px; }
+.carte h3 { font-size: 15px; margin: 18px 0 6px; }
+.notice.reseau { background: var(--or-soft); display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.notice.reseau .boutons { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }

@@ -55,7 +55,7 @@ $lib = Join-Path $PSScriptRoot 'lib'
 
 # 1) Application
 $exe = Join-Path $out 'Passe-Plat.exe'
-$sources = 'Program.cs', 'Coeur.cs', 'Reseau.cs', 'Serveur.cs', 'Mdns.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = 'Program.cs', 'Coeur.cs', 'Reseau.cs', 'Serveur.cs', 'Mdns.cs', 'Confiance.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 & $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 `
   "/out:$exe" "/win32icon:$ico" "/win32manifest:$(Join-Path $PSScriptRoot 'app.manifest')" `
   /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `

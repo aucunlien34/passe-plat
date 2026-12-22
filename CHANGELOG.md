@@ -1,5 +1,11 @@
 # Nouveautés de Passe-Plat
 
+## 0.3.0 — sécurité
+- **Réseaux de confiance** : Passe-Plat ne répond plus que sur les réseaux autorisés. Ailleurs (hôtel, gare, école, lieu public), le PC est invisible : personne ne peut lui envoyer de fichiers ni récupérer les vôtres. Sur un nouveau réseau, Passe-Plat demande s’il faut l’autoriser (bandeau et notification). Le réseau de la maison est autorisé tout seul lors de cette mise à jour. Liste et choix : Paramètres › Sécurité.
+- **Code famille** (facultatif, recommandé) : Paramètres › Sécurité. Avec un code, seuls les appareils qui le connaissent voient vos PC : un invité ou un voisin sur votre Wi-Fi ne peut plus rien faire. Mettez le même code sur tous les PC de la maison ; chaque téléphone le demande une fois (il est aussi dans le QR code de « Ajouter un téléphone »).
+- Un scan demandé depuis le PC ne s’ouvre plus automatiquement que s’il s’agit d’un **vrai PDF** (avant, un autre type de fichier envoyé à ce moment-là aurait pu s’ouvrir).
+- Les fichiers reçus portent la **marque « venu d’ailleurs »** de Windows, comme un fichier téléchargé : Windows avertit avant de lancer un programme reçu, et Word ou Excel ouvrent les documents reçus en « mode protégé » (bouton « Activer la modification »).
+
 ## 0.2.1
 - **Effacer le cache** (Paramètres › Espace disque) : liste les fichiers que Passe-Plat garde sur ce PC (copies de fichiers envoyés d’un téléphone à un autre appareil, réceptions interrompues, mises à jour téléchargées), avec leur taille. Rien n’est effacé avant confirmation, et vos fichiers reçus ou envoyés ne sont jamais concernés.
 - Un fichier envoyé à un téléphone n’est plus considéré comme récupéré quand Safari ou un lecteur vidéo n’en a lu que la fin : il faut qu’il ait été lu en entier.

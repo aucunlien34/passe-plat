@@ -100,6 +100,7 @@ namespace PassePlat
         Mdns mdns;
         bool fond, quitter;
         string dernierRecu;
+        bool bulleReseau;
         EventWaitHandle afficher;
 
         public MainForm(bool fond)
@@ -121,7 +122,7 @@ namespace PassePlat
             menu.Items.Add("Quitter Passe-Plat", null, (s, e) => { quitter = true; Close(); });
             tray = new NotifyIcon { Icon = appIcon ?? SystemIcons.Application, Text = AppName, Visible = true, ContextMenuStrip = menu };
             tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) Afficher(); };
-            tray.BalloonTipClicked += (s, e) => { if (dernierRecu != null && File.Exists(dernierRecu)) MontrerFichier(dernierRecu); else Afficher(); };
+            tray.BalloonTipClicked += (s, e) => { if (!bulleReseau && dernierRecu != null && File.Exists(dernierRecu)) MontrerFichier(dernierRecu); else Afficher(); };
 
             // Cœur : réseau + serveur démarrés tout de suite (même si l'interface n'est pas encore chargée)
             coeur = new Coeur();
@@ -129,12 +130,13 @@ namespace PassePlat
             coeur.Net = net;
             coeur.Emit = Evenement;
             net.Apparition = p => { ThreadPool.QueueUserWorkItem(_ => coeur.Livrer()); PostEvent("etat", null); };
+            coeur.SurveillerReseaux();   // avant tout : Passe-Plat ne répond que sur les réseaux approuvés
             serveur = new Serveur(coeur, Path.Combine(appDir, "mobile")) { Version = AppVersion.Value };
             net.Start();
             serveur.Start();
             coeur.Start();
             string nomMdns = Environment.GetEnvironmentVariable("PP_MDNS_NAME") ?? (coeur.Test ? null : "passe-plat");
-            if (!string.IsNullOrEmpty(nomMdns)) { mdns = new Mdns(nomMdns + ".local"); mdns.Start(); }
+            if (!string.IsNullOrEmpty(nomMdns)) { mdns = new Mdns(nomMdns + ".local", coeur.Autorise); mdns.Start(); }
 
             // Deuxième lancement : afficher cette fenêtre
             afficher = new EventWaitHandle(false, EventResetMode.AutoReset, Program.Verrou() + "-afficher");
@@ -150,6 +152,17 @@ namespace PassePlat
                 else if (!this.fond) SizeForScreen();
                 await InitAsync();
                 MajAutoDemarrer();
+                // Lancé sur un réseau inconnu (Passe-Plat caché au démarrage de Windows) : on prévient
+                try
+                {
+                    var lr = coeur.ListeReseaux();
+                    if ((bool)lr["connecteAttente"] && !(Visible && ContainsFocus))
+                    {
+                        bulleReseau = true;
+                        tray.ShowBalloonTip(8000, "Réseau inconnu", "Passe-Plat reste invisible sur ce réseau tant que vous ne l'avez pas autorisé. Cliquez pour choisir.", ToolTipIcon.Info);
+                    }
+                }
+                catch { }
             };
             Shown += (s, e) => { if (this.fond) Hide(); };
         }
@@ -249,8 +262,24 @@ namespace PassePlat
         void Evenement(string ev, object data)
         {
             PostEvent(ev, data);
-            if (ev != "recu") return;
             var d = data as Dictionary<string, object>;
+            if (ev == "reseau" && d != null)
+            {
+                // Nouveau réseau : Passe-Plat y reste invisible tant qu'on ne l'a pas autorisé
+                try
+                {
+                    BeginInvoke((Action)(() =>
+                    {
+                        if (Visible && ContainsFocus) return;
+                        bulleReseau = true;
+                        tray.ShowBalloonTip(8000, "Nouveau réseau : " + (d["nom"] as string ?? "?"),
+                            "Passe-Plat reste invisible sur ce réseau tant que vous ne l'avez pas autorisé. Cliquez pour choisir.", ToolTipIcon.Info);
+                    }));
+                }
+                catch { }
+                return;
+            }
+            if (ev != "recu") return;
             if (d == null) return;
             string chemin = d["chemin"] as string;
             bool demande = d.ContainsKey("demande") && d["demande"] is bool && (bool)d["demande"];
@@ -259,8 +288,9 @@ namespace PassePlat
                 BeginInvoke((Action)(() =>
                 {
                     dernierRecu = chemin;
-                    // Scan demandé depuis ce PC : le PDF s'ouvre tout de suite
-                    if (demande && chemin != null && File.Exists(chemin)) { try { Process.Start(new ProcessStartInfo(chemin) { UseShellExecute = true }); } catch { } return; }
+                    bulleReseau = false;
+                    // Scan demandé depuis ce PC : le PDF s'ouvre tout de suite (jamais autre chose qu'un vrai PDF)
+                    if (demande && chemin != null && Fichiers.EstPdf(chemin)) { if (coeur.Test && Environment.GetEnvironmentVariable("PP_NE_PAS_OUVRIR") == "1") return; try { Process.Start(new ProcessStartInfo(chemin) { UseShellExecute = true }); } catch { } return; }
                     if (!Visible || !ContainsFocus)
                         tray.ShowBalloonTip(5000, "Reçu de " + (d["de"] as string ?? "?"), (d["nom"] as string ?? "") + "\nCliquez pour l'afficher dans son dossier.", ToolTipIcon.Info);
                 }));
@@ -334,8 +364,9 @@ namespace PassePlat
         object Info()
         {
             string nom = mdns != null && mdns.Erreur == null ? mdns.Nom : null;
-            var adresses = coeur.Test ? new List<string> { "127.0.0.1" } : Reseau.Adresses();
-            string q = "";
+            var adresses = coeur.Test ? new List<string> { "127.0.0.1" } : Reseau.Adresses().Where(a => coeur.Autorise(IPAddress.Parse(a))).ToList();
+            // Le QR code contient le code famille : le téléphone le retient en l'ouvrant
+            string q = coeur.Cle == "" ? "" : "?k=" + Uri.EscapeDataString(coeur.Cle);
             var urls = new List<string>();
             if (nom != null) urls.Add("http://" + nom + ":" + net.TcpPort + "/" + q);
             urls.AddRange(adresses.Select(a => "http://" + a + ":" + net.TcpPort + "/" + q));
@@ -350,6 +381,7 @@ namespace PassePlat
                 { "dossierReceptionSaisi", coeur.Cfg.DossierReception ?? "" }, { "dossierScansSaisi", coeur.Cfg.DossierScans ?? "" },
                 { "demarrageAuto", coeur.Cfg.DemarrageAuto }, { "port", net.TcpPort }, { "nomReseau", nom ?? "" },
                 { "urls", urls }, { "erreurs", erreurs }, { "installee", IsInstalledCopy() }, { "scanActif", coeur.ScanActif },
+                { "code", coeur.Cle },
             };
         }
 
@@ -384,6 +416,15 @@ namespace PassePlat
                     }
                 }
                 case "dossier:choisir": return FolderPicker.Pick(Handle, Str(args, "titre") ?? "Choisir un dossier", Str(args, "defaut"));
+                case "reseaux": return coeur.ListeReseaux();
+                case "reseau:choisir": coeur.ChoisirReseau(Str(args, "cle"), Bool(args, "ok")); return coeur.ListeReseaux();
+                case "reseau:oublier": coeur.OublierReseau(Str(args, "cle")); return coeur.ListeReseaux();
+                case "code:save":
+                {
+                    coeur.DefinirCode(Str(args, "code") ?? "");
+                    net.Announce(true);
+                    return Info();
+                }
                 case "cache:inventaire": return await Task.Run(() => coeur.InventaireCache());
                 case "cache:vider":
                 {

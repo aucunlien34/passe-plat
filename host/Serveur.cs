@@ -134,6 +134,8 @@ namespace PassePlat
                 Requete r = null;
                 try
                 {
+                    // Réseau non approuvé (hôtel, gare…) : connexion fermée sans réponse
+                    if (!c.Autorise(((IPEndPoint)cl.Client.RemoteEndPoint).Address)) return;
                     cl.NoDelay = true;
                     cl.SendBufferSize = 256 * 1024;
                     cl.ReceiveBufferSize = 256 * 1024;
@@ -247,6 +249,18 @@ namespace PassePlat
         void Router(Requete r)
         {
             if (r.Methode == "OPTIONS") { Entetes(r, 204, new Dictionary<string, string>()); return; }
+            if (r.Chemin.StartsWith("/pc/") || r.Chemin.StartsWith("/api/"))
+            {
+                // Code famille : demandé à tout appareil (téléphone ou PC) ; l'appli web elle-même reste servie
+                string cle = r.En("X-PP-Cle");
+                try { cle = Uri.UnescapeDataString(cle); } catch { }
+                if (cle == "") cle = r.P("k");
+                if (!c.CleOk(cle))
+                {
+                    Json(r, 401, new Dictionary<string, object> { { "err", cle == "" ? "Code famille demandé." : "Code famille incorrect." }, { "cle", true } });
+                    return;
+                }
+            }
             if (r.Chemin.StartsWith("/pc/")) { RouterPc(r); return; }
             if (r.Chemin.StartsWith("/api/")) { RouterTel(r); return; }
             if (r.Methode == "GET" || r.Methode == "HEAD") { Statique(r); return; }
@@ -308,7 +322,7 @@ namespace PassePlat
             if (ident == "") ident = r.P("u");
             if (d == "") d = r.P("d");
             if (nom == "") nom = r.P("n");
-            string u = Ident.Commun; // tous les appareils du réseau se voient (l'identifiant envoyé par les anciennes versions est ignoré)
+            string u = c.MonUser; // tous les appareils du réseau (et du même code famille) se voient ; l'identifiant des anciennes versions est ignoré
             if (!Ident.IdValide(d)) throw new HttpErreur(401, "Appareil non reconnu.");
             c.NoterTelephone(u, d, nom);
 

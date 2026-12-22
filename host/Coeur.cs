@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -29,6 +30,17 @@ namespace PassePlat
         public bool DemarrageAuto { get; set; }
         public bool AvertiFond { get; set; }
         public string DerniereVersion { get; set; }
+        public string CodeFamille { get; set; }          // vide : pas de code
+        public bool ReseauxInit { get; set; }            // réseaux du moment approuvés au premier lancement de la 0.3.0
+        public List<ReseauConnu> Reseaux { get; set; }
+    }
+
+    class ReseauConnu
+    {
+        public string Cle { get; set; }
+        public string Nom { get; set; }
+        public bool Ok { get; set; }
+        public string Vu { get; set; }
     }
 
     class TelConnu
@@ -123,6 +135,11 @@ namespace PassePlat
         // Depuis 0.2.0 : un seul groupe, tous les appareils Passe-Plat du réseau se voient
         public static readonly string Commun = Hash("tous les appareils du reseau");
 
+        // Code famille : sans espaces, sans accents, en minuscules (« Les Martin » = « lesmartin »)
+        public static string NormCode(string s) { return Normaliser(s).Replace(" ", ""); }
+        // Groupe des appareils qui partagent un code (annoncé sur le réseau : ce n'est pas le code lui-même)
+        public static string Groupe(string code) { code = NormCode(code); return code == "" ? Commun : Hash("groupe famille|" + code); }
+
         public static string NouvelId() { return Guid.NewGuid().ToString("N").Substring(0, 16); }
 
         public static bool IdValide(string id)
@@ -159,6 +176,41 @@ namespace PassePlat
     {
         static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
         public const int Tampon = 256 * 1024;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string nom, uint acces, uint partage, IntPtr secu, uint creation, uint attributs, IntPtr modele);
+
+        // « Marque du Web » (flux Zone.Identifier, zone Internet) : comme pour un fichier téléchargé, Windows
+        // (SmartScreen) avertit avant de lancer un programme reçu, et Office ouvre le document en mode protégé.
+        public static void MarquerInternet(string chemin)
+        {
+            try
+            {
+                using (var h = CreateFileW(chemin + ":Zone.Identifier", 0x40000000, 0, IntPtr.Zero, 2, 0x80, IntPtr.Zero))
+                {
+                    if (h.IsInvalid) return;
+                    using (var fs = new FileStream(h, FileAccess.Write))
+                    {
+                        var b = Encoding.ASCII.GetBytes("[ZoneTransfer]\r\nZoneId=3\r\n");
+                        fs.Write(b, 0, b.Length);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        // Vrai PDF : extension .pdf ET contenu commençant par « %PDF- »
+        public static bool EstPdf(string chemin)
+        {
+            try
+            {
+                if (!string.Equals(Path.GetExtension(chemin), ".pdf", StringComparison.OrdinalIgnoreCase)) return false;
+                var b = new byte[5];
+                using (var fs = File.OpenRead(chemin)) if (fs.Read(b, 0, 5) != 5) return false;
+                return Encoding.ASCII.GetString(b) == "%PDF-";
+            }
+            catch { return false; }
+        }
 
         // Écriture sûre d'un petit fichier (configuration) : fichier temporaire puis remplacement
         public static void Ecrire(string file, string content)
@@ -387,7 +439,7 @@ namespace PassePlat
 
         public void Stop()
         {
-            try { saveTimer.Dispose(); menageTimer.Dispose(); livraisonTimer.Dispose(); } catch { }
+            try { saveTimer.Dispose(); menageTimer.Dispose(); livraisonTimer.Dispose(); if (reseauxTimer != null) reseauxTimer.Dispose(); } catch { }
             if (sale) SauverStock();
         }
 
@@ -407,9 +459,158 @@ namespace PassePlat
             if (stock.Historique == null) stock.Historique = new List<Histo>();
             // Envoi interrompu par la fermeture : repart au début
             foreach (var e in stock.Boite) if (e.Statut == "attente") e.Fait = 0;
-            // Avant 0.2.0, chaque identifiant formait un groupe à part : tout rejoint le groupe commun
-            foreach (var e in stock.Boite) e.User = Ident.Commun;
-            foreach (var t in stock.Telephones) t.User = Ident.Commun;
+            if (Cfg.Reseaux == null) Cfg.Reseaux = new List<ReseauConnu>();
+            Cfg.CodeFamille = Ident.NormCode(Cfg.CodeFamille);
+            monUser = Ident.Groupe(Cfg.CodeFamille);
+            // Avant 0.2.0, chaque identifiant formait un groupe à part : tout rejoint le groupe (code famille)
+            foreach (var e in stock.Boite) e.User = monUser;
+            foreach (var t in stock.Telephones) t.User = monUser;
+        }
+
+        // ---------------------------------------------------------------- code famille
+        string monUser;
+        public string Cle { get { return Cfg.CodeFamille ?? ""; } }
+        public bool CleOk(string fournie) { return Cle == "" || Ident.NormCode(fournie) == Cle; }
+
+        public void DefinirCode(string code)
+        {
+            code = Ident.NormCode(code);
+            if (code.Length > 40) throw new Exception("Code famille trop long (40 caractères au plus).");
+            lock (gate)
+            {
+                Cfg.CodeFamille = code;
+                monUser = Ident.Groupe(code);
+                foreach (var e in stock.Boite) e.User = monUser;
+                foreach (var t in stock.Telephones) t.User = monUser;
+            }
+            SauverConfig();
+            Modifie();
+            lock (cacheAnnuaire) cacheAnnuaire.Clear();
+        }
+
+        // ---------------------------------------------------------------- réseaux de confiance
+        volatile List<KeyValuePair<IPAddress, IPAddress>> autorisees = new List<KeyValuePair<IPAddress, IPAddress>>();
+        List<ReseauActuel> actuels = new List<ReseauActuel>();
+        readonly HashSet<string> signales = new HashSet<string>();
+        Timer reseauxTimer;
+
+        public bool Autorise(IPAddress a)
+        {
+            if (a == null) return false;
+            if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
+            if (IPAddress.IsLoopback(a)) return true;
+            if (a.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return false;
+            foreach (var l in autorisees) if (Confiance.MemeReseau(l.Key, a, l.Value)) return true;
+            return false;
+        }
+
+        public List<KeyValuePair<IPAddress, IPAddress>> Autorisees() { return autorisees; }
+
+        public void SurveillerReseaux()
+        {
+            VerifierReseaux();
+            reseauxTimer = new Timer(_ => VerifierReseaux(), null, 10000, 10000);
+            try { System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += (s, e) => { try { reseauxTimer.Change(1500, 10000); } catch { } }; } catch { }
+        }
+
+        readonly object verifGate = new object();
+        public void VerifierReseaux()
+        {
+            if (!Monitor.TryEnter(verifGate)) return;
+            try
+            {
+                var act = Confiance.Actuels();
+                var nouveaux = new List<ReseauActuel>();
+                bool sauver = false;
+                lock (gate)
+                {
+                    if (!Cfg.ReseauxInit)
+                    {
+                        // Mise à jour vers la 0.3.0 ou première installation : les réseaux du moment sont approuvés
+                        foreach (var r in act) if (!Cfg.Reseaux.Any(x => x.Cle == r.Cle)) Cfg.Reseaux.Add(new ReseauConnu { Cle = r.Cle, Nom = r.Nom, Ok = true, Vu = Maintenant() });
+                        Cfg.ReseauxInit = true;
+                        sauver = true;
+                    }
+                    foreach (var r in act)
+                    {
+                        var k = Cfg.Reseaux.FirstOrDefault(x => x.Cle == r.Cle);
+                        if (k == null) { if (signales.Add(r.Cle)) nouveaux.Add(r); continue; }
+                        if (k.Nom != r.Nom || IlYa(k.Vu) > 86400) { k.Nom = r.Nom; k.Vu = Maintenant(); sauver = true; }
+                    }
+                    actuels = act;
+                }
+                if (sauver) SauverConfig();
+                MajAutorisees();
+                foreach (var r in nouveaux) Emit("reseau", new Dictionary<string, object> { { "cle", r.Cle }, { "nom", r.Nom } });
+            }
+            catch { }
+            finally { Monitor.Exit(verifGate); }
+        }
+
+        void MajAutorisees()
+        {
+            List<KeyValuePair<IPAddress, IPAddress>> l;
+            lock (gate) l = actuels.Where(r => Cfg.Reseaux.Any(x => x.Cle == r.Cle && x.Ok)).SelectMany(r => r.Adresses).ToList();
+            var avant = autorisees;
+            autorisees = l;
+            bool change = avant.Count != l.Count || avant.Zip(l, (a, b) => !a.Key.Equals(b.Key) || !a.Value.Equals(b.Value)).Any(x => x);
+            if (change)
+            {
+                if (l.Count > 0 && Net != null) { try { Net.Announce(true); } catch { } }
+                Emit("reseaux", null);
+            }
+        }
+
+        public Dictionary<string, object> ListeReseaux()
+        {
+            var res = new List<object>();
+            bool connecteOk = false, connecteAttente = false;
+            lock (gate)
+            {
+                foreach (var r in actuels)
+                {
+                    var k = Cfg.Reseaux.FirstOrDefault(x => x.Cle == r.Cle);
+                    string etat = k == null ? "attente" : k.Ok ? "ok" : "non";
+                    if (etat == "ok") connecteOk = true;
+                    if (etat == "attente") connecteAttente = true;
+                    res.Add(new Dictionary<string, object> { { "cle", r.Cle }, { "nom", r.Nom }, { "etat", etat }, { "connecte", true } });
+                }
+                foreach (var k in Cfg.Reseaux.Where(x => !actuels.Any(r => r.Cle == x.Cle)).OrderByDescending(x => x.Vu))
+                    res.Add(new Dictionary<string, object> { { "cle", k.Cle }, { "nom", k.Nom }, { "etat", k.Ok ? "ok" : "non" }, { "connecte", false } });
+            }
+            return new Dictionary<string, object> {
+                { "reseaux", res }, { "connecteOk", connecteOk }, { "connecteAttente", connecteAttente },
+                { "code", Cle }, { "autresCode", Net == null ? new List<string>() : Net.AutresGroupes() },
+            };
+        }
+
+        public void ChoisirReseau(string cle, bool ok)
+        {
+            lock (gate)
+            {
+                var k = Cfg.Reseaux.FirstOrDefault(x => x.Cle == cle);
+                if (k == null)
+                {
+                    var r = actuels.FirstOrDefault(x => x.Cle == cle);
+                    if (r == null) throw new Exception("Ce réseau n'est plus connecté.");
+                    k = new ReseauConnu { Cle = cle, Nom = r.Nom };
+                    Cfg.Reseaux.Add(k);
+                }
+                k.Ok = ok;
+                k.Vu = Maintenant();
+            }
+            SauverConfig();
+            MajAutorisees();
+            Emit("reseaux", null);
+        }
+
+        public void OublierReseau(string cle)
+        {
+            lock (gate) { Cfg.Reseaux.RemoveAll(x => x.Cle == cle); signales.Remove(cle); }
+            SauverConfig();
+            MajAutorisees();
+            VerifierReseaux();
+            Emit("reseaux", null);
         }
 
         public void SauverConfig()
@@ -427,7 +628,7 @@ namespace PassePlat
         void Modifie() { sale = true; }
 
         public string PcId { get { return Cfg.PcId; } }
-        public string MonUser { get { return Ident.Commun; } }
+        public string MonUser { get { return monUser; } }
         public string NomPc { get { return string.IsNullOrWhiteSpace(Cfg.NomPc) ? Environment.MachineName : Cfg.NomPc.Trim(); } }
         public string DossierReception { get { return string.IsNullOrWhiteSpace(Cfg.DossierReception) ? Dossiers.Telechargements() : Cfg.DossierReception; } }
         public string DossierScans { get { return string.IsNullOrWhiteSpace(Cfg.DossierScans) ? Dossiers.Bureau() : Cfg.DossierScans; } }
@@ -747,7 +948,7 @@ namespace PassePlat
             bool scan = Get(a, "scan") == "1";
             if (dest == PcId)
             {
-                if (u != MonUser) throw new Exception("Ce PC n'utilise plus cet identifiant.");
+                if (u != MonUser) throw new Exception("Ce PC utilise un autre code famille.");
                 string nom = Get(a, "nom"), deNom = Get(a, "deNom");
                 string dossier = scan ? DossierScans : DossierReception;
                 var suivi = new Envoi { Id = "r" + Ident.NouvelId(), Nom = nom, Taille = len };
@@ -771,8 +972,10 @@ namespace PassePlat
                     Emit("reception", new Dictionary<string, object> { { "id", suivi.Id }, { "nom", nom }, { "de", deNom }, { "erreur", ex.Message } });
                     throw;
                 }
+                Fichiers.MarquerInternet(f);   // Windows avertira avant d'ouvrir un programme reçu
                 AjouterHisto("recu", Path.GetFileName(f), len, f, deNom, scan);
-                bool demande = scan && ScanActif;
+                // Ouverture automatique : seulement un VRAI PDF, attendu (scan demandé depuis ce PC)
+                bool demande = scan && ScanActif && Fichiers.EstPdf(f);
                 if (scan) DemanderScan(false);
                 Emit("recu", new Dictionary<string, object> { { "id", suivi.Id }, { "nom", Path.GetFileName(f) }, { "chemin", f }, { "de", deNom }, { "scan", scan }, { "demande", demande }, { "taille", len } });
                 return new Dictionary<string, object> { { "ok", true }, { "fichier", Path.GetFileName(f) }, { "pc", NomPc } };

@@ -1,7 +1,7 @@
 // Passe-Plat — découverte des PC sur le réseau de la maison et échanges entre PC.
 //  - Annonce UDP (diffusion) toutes les 30 s, port 47829 : « PP1|HELLO|idPC|empreinteCompte|portTCP|nom ».
-//    Tous les PC se voient (n'importe lequel peut servir de relais à un téléphone), mais seuls ceux du même
-//    compte apparaissent dans la liste des appareils.
+//    Seuls les PC du même groupe (code famille) sont pris en compte ; rien n'est émis ni accepté hors des
+//    réseaux de confiance (voir Confiance.cs).
 //  - Échanges en HTTP sur le port TCP 47830 (le même que celui de l'appli mobile), fichiers transmis en flux :
 //    aucune limite de taille, rien n'est chargé en mémoire.
 using System;
@@ -36,6 +36,7 @@ namespace PassePlat
         public readonly int TcpPort, UdpPort;
         readonly List<IPEndPoint> testAnnounce = new List<IPEndPoint>();
         readonly Dictionary<string, Pair> vus = new Dictionary<string, Pair>();
+        readonly Dictionary<string, Pair> autres = new Dictionary<string, Pair>();   // PC d'un autre code famille
         readonly object gate = new object();
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 200 };
         UdpClient udp;
@@ -67,7 +68,7 @@ namespace PassePlat
             return int.TryParse(Environment.GetEnvironmentVariable(name), out v) ? v : def;
         }
 
-        public IPAddress BindAddr { get { return Test ? IPAddress.Loopback : IPAddress.Any; } }
+        public IPAddress BindAddr { get { return Test && Environment.GetEnvironmentVariable("PP_BIND_ANY") != "1" ? IPAddress.Loopback : IPAddress.Any; } }
 
         [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
         static extern bool SetHandleInformation(IntPtr hObject, uint dwMask, uint dwFlags);
@@ -110,28 +111,23 @@ namespace PassePlat
         IEnumerable<IPEndPoint> Cibles()
         {
             if (testAnnounce.Count > 0) return testAnnounce.ToList();
-            var list = new List<IPEndPoint> { new IPEndPoint(IPAddress.Broadcast, UdpPort) };
+            var list = new List<IPEndPoint>();
+            // Uniquement sur les réseaux de confiance : sur un réseau inconnu (hôtel, gare…), Passe-Plat reste muet
+            var ok = c.Autorisees();
+            if (ok.Count == 0) return list;
+            list.Add(new IPEndPoint(IPAddress.Broadcast, UdpPort));
             // Diffusion dirigée sur chaque réseau local (certaines box ignorent 255.255.255.255)
-            try
+            foreach (var l in ok)
             {
-                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
-                {
-                    if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                    foreach (var ua in ni.GetIPProperties().UnicastAddresses)
-                    {
-                        if (ua.Address.AddressFamily != AddressFamily.InterNetwork || ua.IPv4Mask == null) continue;
-                        byte[] a = ua.Address.GetAddressBytes(), m = ua.IPv4Mask.GetAddressBytes(), b = new byte[4];
-                        for (int i = 0; i < 4; i++) b[i] = (byte)(a[i] | ~m[i]);
-                        list.Add(new IPEndPoint(new IPAddress(b), UdpPort));
-                    }
-                }
+                byte[] a = l.Key.GetAddressBytes(), m = l.Value.GetAddressBytes(), b = new byte[4];
+                for (int i = 0; i < 4; i++) b[i] = (byte)(a[i] | ~m[i]);
+                list.Add(new IPEndPoint(new IPAddress(b), UdpPort));
             }
-            catch { }
             // Envoi direct aux PC déjà connus (si les diffusions sont filtrées par la box)
             foreach (var p in c.PcsConnus())
             {
                 IPAddress ip;
-                if (!string.IsNullOrEmpty(p.Addr) && IPAddress.TryParse(p.Addr, out ip)) list.Add(new IPEndPoint(ip, UdpPort));
+                if (!string.IsNullOrEmpty(p.Addr) && IPAddress.TryParse(p.Addr, out ip) && c.Autorise(ip)) list.Add(new IPEndPoint(ip, UdpPort));
             }
             return list;
         }
@@ -149,8 +145,17 @@ namespace PassePlat
                 {
                     var p = Encoding.UTF8.GetString(buf).Split('|');
                     if (p.Length < 6 || p[0] != Proto || p[2] == c.PcId) continue;
+                    if (!c.Autorise(de.Address)) continue;          // réseau non approuvé : ignoré
                     string addr = de.Address.ToString();
                     var pair = new Pair { Id = p[2], User = p[3], Port = int.Parse(p[4]), Nom = Uri.UnescapeDataString(p[5]), Addr = addr, Vu = DateTime.UtcNow };
+                    if (pair.User != c.MonUser)
+                    {
+                        // Autre code famille : ni affiché ni contacté (signalé dans les paramètres)
+                        lock (gate) { autres[pair.Id] = pair; vus.Remove(pair.Id); }
+                        c.NoterPc(pair.Id, pair.Nom, pair.User, addr, pair.Port);   // n'apparaît plus, même « éteint »
+                        continue;
+                    }
+                    lock (gate) autres.Remove(pair.Id);
                     bool nouveau;
                     lock (gate)
                     {
@@ -168,7 +173,12 @@ namespace PassePlat
 
         public List<Pair> EnLigne()
         {
-            lock (gate) return vus.Values.Where(p => (DateTime.UtcNow - p.Vu).TotalSeconds < 75).ToList();
+            lock (gate) return vus.Values.Where(p => (DateTime.UtcNow - p.Vu).TotalSeconds < 75 && p.User == c.MonUser).ToList();
+        }
+
+        public List<string> AutresGroupes()
+        {
+            lock (gate) return autres.Values.Where(p => (DateTime.UtcNow - p.Vu).TotalSeconds < 75 && !vus.ContainsKey(p.Id)).Select(p => p.Nom).OrderBy(n => n).ToList();
         }
 
         public Pair Trouver(string id)
@@ -189,9 +199,10 @@ namespace PassePlat
             return string.Join("&", a.Where(kv => kv.Value != null).Select(kv => kv.Key + "=" + Uri.EscapeDataString(kv.Value)));
         }
 
-        static HttpWebRequest Req(Pair p, string chemin, string methode, int timeout)
+        HttpWebRequest Req(Pair p, string chemin, string methode, int timeout)
         {
             var r = (HttpWebRequest)WebRequest.Create("http://" + p.Addr + ":" + p.Port + chemin);
+            if (c.Cle != "") r.Headers["X-PP-Cle"] = Uri.EscapeDataString(c.Cle);
             r.Method = methode;
             r.Proxy = null;                // jamais de proxy système sur le réseau local
             r.Timeout = timeout;

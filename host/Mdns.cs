@@ -23,7 +23,8 @@ namespace PassePlat
         volatile bool arrete;
         public string Erreur;
 
-        public Mdns(string nom) { this.nom = nom.ToLowerInvariant().TrimEnd('.'); }
+        readonly Func<IPAddress, bool> autorise;     // réseaux de confiance
+        public Mdns(string nom, Func<IPAddress, bool> autorise) { this.nom = nom.ToLowerInvariant().TrimEnd('.'); this.autorise = autorise ?? (a => true); }
         public string Nom { get { return nom; } }
 
         // Adresses IPv4 locales (carte réelle) avec leur masque
@@ -135,9 +136,10 @@ namespace PassePlat
                 if (n == nom && (type == 1 || type == 255)) { demande = true; if ((classe & 0x8000) != 0) unicast = true; }
             }
             if (!demande) return;
+            if (!autorise(de.Address)) return;                    // réseau non approuvé : pas de réponse
 
-            // Adresse(s) du PC sur le réseau de l'appareil qui demande (sinon toutes)
-            var locales = Locales();
+            // Adresse(s) du PC sur le réseau de l'appareil qui demande (sinon toutes celles des réseaux approuvés)
+            var locales = Locales().Where(l => autorise(l.Key)).ToList();
             var choisies = locales.Where(l => MemeReseau(l.Key, de.Address, l.Value)).Select(l => l.Key).ToList();
             if (choisies.Count == 0) choisies = locales.Select(l => l.Key).ToList();
             if (choisies.Count == 0) return;

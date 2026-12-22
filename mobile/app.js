@@ -29,26 +29,34 @@ function taille(n) {
 // ---------------- Identité de ce téléphone ----------------
 // Gardée dans le stockage local ET dans l'adresse (?d=…&n=…) : sur iPhone, l'appli ajoutée à
 // l'écran d'accueil a son propre stockage, séparé de Safari ; l'adresse enregistrée contient l'identité.
-const K = { u: 'pp-ident', d: 'pp-appareil', n: 'pp-nom' };
+const K = { u: 'pp-ident', d: 'pp-appareil', n: 'pp-nom', k: 'pp-cle' };
 function lire(k) {
   const q = new URLSearchParams(location.search).get(k);
   let v = '';
   try { v = localStorage.getItem(K[k]) || ''; } catch {}
   return v || q || '';
 }
-function moi() { return { u: lire('u'), d: lire('d'), n: lire('n') }; }
+function moi() { return { u: lire('u'), d: lire('d'), n: lire('n'), k: lire('k') }; }
+// Code famille : celui du QR code (adresse « ?k=… ») l'emporte sur l'ancien
+const normCode = (s) => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '');
+(function () {
+  const q = new URLSearchParams(location.search).get('k');
+  if (q) { try { localStorage.setItem(K.k, normCode(q)); } catch {} }
+})();
+function enregistrerCode(k) { try { localStorage.setItem(K.k, normCode(k)); } catch {} const m = moi(); if (m.d && m.n) enregistrerMoi(m.d, m.n, normCode(k)); }
 // (l'identifiant « u » des versions avant 0.2.0 n'est plus utilisé : tous les appareils se voient)
-function enregistrerMoi(d, n) {
+function enregistrerMoi(d, n, k) {
+  if (k === undefined) k = lire('k');
   try { localStorage.setItem(K.d, d); localStorage.setItem(K.n, n); } catch {}
-  history.replaceState(null, '', location.pathname + '?d=' + encodeURIComponent(d) + '&n=' + encodeURIComponent(n));
+  history.replaceState(null, '', location.pathname + '?d=' + encodeURIComponent(d) + '&n=' + encodeURIComponent(n) + (k ? '&k=' + encodeURIComponent(k) : ''));
 }
 function nouvelId() {
   const a = new Uint8Array(8);
   (crypto && crypto.getRandomValues ? crypto.getRandomValues(a) : a.forEach((_, i) => { a[i] = Math.random() * 256; }));
   return [...a].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
-const entetes = () => { const m = moi(); return { 'X-PP-User': encodeURIComponent(m.u), 'X-PP-Device': m.d, 'X-PP-Nom': encodeURIComponent(m.n) }; };
-const qMoi = () => { const m = moi(); return 'u=' + encodeURIComponent(m.u) + '&d=' + encodeURIComponent(m.d) + '&n=' + encodeURIComponent(m.n); };
+const entetes = () => { const m = moi(); return { 'X-PP-User': encodeURIComponent(m.u), 'X-PP-Device': m.d, 'X-PP-Nom': encodeURIComponent(m.n), 'X-PP-Cle': encodeURIComponent(m.k) }; };
+const qMoi = () => { const m = moi(); return 'u=' + encodeURIComponent(m.u) + '&d=' + encodeURIComponent(m.d) + '&n=' + encodeURIComponent(m.n) + (m.k ? '&k=' + encodeURIComponent(m.k) : ''); };
 
 // ---------------- Réseau ----------------
 async function api(chemin, opts = {}) {
@@ -57,7 +65,7 @@ async function api(chemin, opts = {}) {
   catch { throw Object.assign(new Error('Passe-Plat injoignable'), { reseau: true }); }
   let d = {};
   try { d = await r.json(); } catch {}
-  if (!r.ok || d.err) throw new Error(d.err || 'Erreur ' + r.status);
+  if (!r.ok || d.err) throw Object.assign(new Error(d.err || 'Erreur ' + r.status), { cle: !!d.cle });
   return d;
 }
 
@@ -73,7 +81,7 @@ function posterFichier(url, corps, type, progres) {
     x.onload = () => {
       let d = {};
       try { d = JSON.parse(x.responseText); } catch {}
-      if (x.status !== 200 || d.err) return reject(new Error(d.err || 'Erreur ' + x.status));
+      if (x.status !== 200 || d.err) return reject(Object.assign(new Error(d.err || 'Erreur ' + x.status), { cle: !!d.cle }));
       resolve(d);
     };
     x.onerror = () => reject(Object.assign(new Error('Connexion interrompue'), { reseau: true }));
@@ -164,6 +172,7 @@ async function charger() {
     S.etat = e;
     return true;
   } catch (e) {
+    if (e.cle) { S.etat = null; ecranCode(e.message); return false; }
     if (!S.etat) ecranInjoignable(e);
     return false;
   }
@@ -202,6 +211,30 @@ function ecranInjoignable(e) {
     n--; S.relance = setTimeout(tic, 1000);
   };
   tic();
+}
+
+// ---------------- Code famille ----------------
+// Demandé quand le PC en a un (Paramètres › Sécurité sur le PC). Il est aussi dans le QR code.
+function ecranCode(msg) {
+  if (haut() === ecranCode && $('#code')) return;
+  S.pile = [[ecranCode, [msg]]];
+  const deja = !!moi().k;
+  entete('Code famille');
+  $('#ecran').innerHTML = `<div class="centre"><div class="gros">🔒</div>
+      <p><b>${deja ? 'Code famille incorrect' : 'Code famille demandé'}</b></p></div>
+    <p>Les PC Passe-Plat de la maison sont protégés par un code. Tapez-le une fois : ce téléphone le retiendra.</p>
+    <p class="small muted">Il est affiché sur le PC : Passe-Plat › Paramètres › Sécurité. (Scanner le QR code de « Ajouter un téléphone » le donne aussi.)</p>
+    <input class="champ" id="code" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Code famille" maxlength="40">
+    <button class="btn primary large" id="valider">Valider</button>`;
+  const valider = () => {
+    const k = normCode($('#code').value);
+    if (!k) return toast('Tapez le code famille.');
+    enregistrerCode(k);
+    S.pile = [];
+    demarrer();
+  };
+  $('#valider').onclick = valider;
+  $('#code').onkeydown = (e) => { if (e.key === 'Enter') valider(); };
 }
 
 // ---------------- Inscription / réglages ----------------
@@ -251,12 +284,16 @@ function ecranReglages() {
   entete('Réglages', '', true);
   const e = S.etat || {};
   $('#ecran').innerHTML = formulaireIdentite('Enregistrer') + `
+    <label class="lib" style="margin-top:18px">Code famille</label>
+    <input class="champ" id="codeRg" value="${esc(moi().k)}" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="aucun" maxlength="40">
+    <p class="small muted" style="margin-top:0">Celui des PC de la maison (Paramètres › Sécurité sur le PC).</p>
     <p class="small muted" style="margin-top:22px">Connecté via le PC « ${esc(e.passerelle || '?')} » · version ${esc(e.version || '?')}</p>
     ${navigator.standalone || matchMedia('(display-mode: standalone)').matches ? '' : '<button class="btn large" id="installer">Ajouter à l’écran d’accueil</button>'}`;
   $('#valider').onclick = async () => {
     const f = lireFormulaire();
     if (!f) return;
-    enregistrerMoi(moi().d, f.n);
+    enregistrerMoi(moi().d, f.n, normCode($('#codeRg').value));
+    try { localStorage.setItem(K.k, normCode($('#codeRg').value)); } catch {}
     S.etat = null;
     toast('Enregistré.');
     await demarrer();
