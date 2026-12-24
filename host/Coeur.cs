@@ -49,6 +49,9 @@ namespace PassePlat
         public string Nom { get; set; }
         public string User { get; set; }
         public string Vu { get; set; }
+        // Renommé depuis un autre appareil : nom à faire adopter par le téléphone, et quand (gardé 30 jours)
+        public string NomImpose { get; set; }
+        public string ImposeLe { get; set; }
     }
 
     class PcConnu
@@ -674,6 +677,56 @@ namespace PassePlat
             }
         }
 
+        // ---------------------------------------------------------------- renommage
+        public static string NomPropre(string nom)
+        {
+            nom = System.Text.RegularExpressions.Regex.Replace(nom ?? "", @"\s+", " ").Trim();
+            if (nom.Length > 40) nom = nom.Substring(0, 40).Trim();
+            return nom;
+        }
+
+        // Nouveau nom de ce PC (depuis ses Paramètres ou depuis un autre appareil)
+        public void RenommerCePc(string nom)
+        {
+            nom = NomPropre(nom);
+            Cfg.NomPc = nom == "" || nom == Environment.MachineName ? null : nom;
+            SauverConfig();
+            ViderCache();
+            if (Net != null) Net.Announce(true);
+            Emit("nom", null);
+            Emit("etat", null);
+        }
+
+        // Nom d'un autre PC, mis à jour ici tout de suite (son annonce suivra)
+        public void RenommerPcConnu(string id, string nom)
+        {
+            lock (gate)
+            {
+                var p = stock.Pcs.FirstOrDefault(x => x.Id == id);
+                if (p != null && p.Nom != nom) { p.Nom = nom; Modifie(); }
+            }
+            ViderCache();
+            Emit("etat", null);
+        }
+
+        // Téléphone renommé depuis un autre appareil : le nom lui sera donné à sa prochaine connexion
+        public void RenommerTel(string u, string d, string nom, string le)
+        {
+            nom = NomPropre(nom);
+            if (nom == "") return;
+            DateTime t0;
+            if (!DateTime.TryParse(le, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out t0)) le = Maintenant();
+            lock (gate)
+            {
+                var t = stock.Telephones.FirstOrDefault(x => x.Id == d && x.User == u);
+                if (t == null) return;
+                t.Nom = nom; t.NomImpose = nom; t.ImposeLe = le;
+                Modifie();
+            }
+            ViderCache();
+            Emit("etat", null);
+        }
+
         public void OublierTelephone(string u, string d)
         {
             lock (gate) stock.Telephones.RemoveAll(t => t.Id == d && t.User == u);
@@ -700,7 +753,11 @@ namespace PassePlat
             r["pc"] = new Dictionary<string, object> { { "id", PcId }, { "nom", NomPc }, { "user", MonUser } };
             lock (gate)
             {
-                r["tels"] = stock.Telephones.Where(t => t.User == u).Select(t => (object)new Dictionary<string, object> { { "id", t.Id }, { "nom", t.Nom }, { "ilya", IlYa(t.Vu) } }).ToList();
+                r["tels"] = stock.Telephones.Where(t => t.User == u).Select(t => {
+                    var x = new Dictionary<string, object> { { "id", t.Id }, { "nom", t.Nom }, { "ilya", IlYa(t.Vu) } };
+                    if (!string.IsNullOrEmpty(t.NomImpose)) { x["impose"] = t.NomImpose; x["imposeLe"] = t.ImposeLe ?? ""; x["imposeIlya"] = IlYa(t.ImposeLe); }
+                    return (object)x;
+                }).ToList();
                 r["recus"] = stock.Boite.Where(e => e.User == u && e.Dest == d && e.DestType == "tel").Select(e => (object)EnvoiDict(e)).ToList();
                 r["envoyes"] = stock.Boite.Where(e => e.User == u && e.De == d && e.Statut != "livre").Select(e => (object)EnvoiDict(e)).ToList();
             }
@@ -747,6 +804,8 @@ namespace PassePlat
                 appareils.Add(new Dictionary<string, object> { { "id", p.Id }, { "nom", p.Nom }, { "type", "pc" }, { "enLigne", enLigne.Contains(p.Id) }, { "moi", p.Id == d } });
             }
             var tels = new Dictionary<string, KeyValuePair<string, double>>();
+            // Renommage le plus récent de chaque téléphone : [nom, date, âge en secondes]
+            var imposes = new Dictionary<string, Tuple<string, string, double>>();
             foreach (var pr in presences)
                 foreach (var t in Liste(pr, "tels"))
                 {
@@ -755,7 +814,19 @@ namespace PassePlat
                     if (!double.TryParse(S(t, "ilya"), NumberStyles.Float, CultureInfo.InvariantCulture, out ilya)) ilya = 1e9;
                     KeyValuePair<string, double> deja;
                     if (!tels.TryGetValue(id, out deja) || ilya < deja.Value) tels[id] = new KeyValuePair<string, double>(S(t, "nom"), ilya);
+                    double iIlya;
+                    if (S(t, "impose") != "" && double.TryParse(S(t, "imposeIlya"), NumberStyles.Float, CultureInfo.InvariantCulture, out iIlya))
+                    {
+                        Tuple<string, string, double> di;
+                        if (!imposes.TryGetValue(id, out di) || iIlya < di.Item3) imposes[id] = Tuple.Create(S(t, "impose"), S(t, "imposeLe"), iIlya);
+                    }
                 }
+            // Renommé après sa dernière connexion : on affiche déjà le nouveau nom
+            foreach (var kv in imposes)
+            {
+                KeyValuePair<string, double> t;
+                if (tels.TryGetValue(kv.Key, out t) && kv.Value.Item3 < t.Value) tels[kv.Key] = new KeyValuePair<string, double>(kv.Value.Item1, t.Value);
+            }
             foreach (var t in tels.OrderBy(x => x.Value.Key))
                 appareils.Add(new Dictionary<string, object> { { "id", t.Key }, { "nom", t.Value.Key }, { "type", "tel" }, { "enLigne", t.Value.Value < 25 }, { "moi", t.Key == d } });
 
@@ -774,6 +845,8 @@ namespace PassePlat
             var res = new Dictionary<string, object> {
                 { "appareils", appareils }, { "recus", recus }, { "envoyes", envoyes }, { "scans", scans },
             };
+            Tuple<string, string, double> ren;
+            if (imposes.TryGetValue(d, out ren)) res["renomme"] = new Dictionary<string, object> { { "nom", ren.Item1 }, { "le", ren.Item2 } };
             lock (cacheAnnuaire) cacheAnnuaire[cle] = new KeyValuePair<DateTime, Dictionary<string, object>>(DateTime.UtcNow, res);
             return res;
         }
@@ -1103,6 +1176,9 @@ namespace PassePlat
                 foreach (var e in aSupprimer) stock.Boite.Remove(e);
                 // Téléphones non revus depuis 6 mois
                 stock.Telephones.RemoveAll(t => IlYa(t.Vu) > 180 * 86400.0);
+                // Renommages à distance : oubliés après 30 jours
+                foreach (var t in stock.Telephones)
+                    if (!string.IsNullOrEmpty(t.NomImpose) && IlYa(t.ImposeLe) > 30 * 86400.0) { t.NomImpose = null; t.ImposeLe = null; Modifie(); }
             }
             foreach (var e in aSupprimer) if (e.Temporaire) { try { File.Delete(e.Chemin); } catch { } }
             if (aSupprimer.Count > 0) { Modifie(); Emit("etat", null); }

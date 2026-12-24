@@ -393,8 +393,8 @@ namespace PassePlat
                 case "config:save":
                 {
                     coeur.Cfg.Configure = true;
-                    string nomPc = (Str(args, "nomPc") ?? "").Trim();
-                    coeur.Cfg.NomPc = nomPc == "" || nomPc == Environment.MachineName ? null : (nomPc.Length > 40 ? nomPc.Substring(0, 40) : nomPc);
+                    string nomPc = Coeur.NomPropre(Str(args, "nomPc"));
+                    coeur.Cfg.NomPc = nomPc == "" || nomPc == Environment.MachineName ? null : nomPc;
                     if (Str(args, "dossierReception") != null) coeur.Cfg.DossierReception = Str(args, "dossierReception") == "" ? null : Str(args, "dossierReception");
                     if (Str(args, "dossierScans") != null) coeur.Cfg.DossierScans = Str(args, "dossierScans") == "" ? null : Str(args, "dossierScans");
                     coeur.Cfg.DemarrageAuto = Bool(args, "demarrageAuto");
@@ -445,6 +445,25 @@ namespace PassePlat
                 case "envoi:reessayer": coeur.Reessayer(Str(args, "id")); return true;
                 case "historique:effacer": coeur.EffacerHistorique(); return true;
                 case "scan:demander": coeur.DemanderScan(Bool(args, "oui")); return coeur.ScanActif;
+                case "appareil:renommer":
+                {
+                    string id = Str(args, "id"), type = Str(args, "type"), nom = Coeur.NomPropre(Str(args, "nom"));
+                    if (nom == "") throw new Exception("Donnez un nom.");
+                    string q = "/pc/renommer?u=" + Uri.EscapeDataString(coeur.MonUser) + "&type=" + Uri.EscapeDataString(type ?? "") + "&id=" + Uri.EscapeDataString(id ?? "") + "&nom=" + Uri.EscapeDataString(nom);
+                    if (type == "pc")
+                    {
+                        if (id == coeur.PcId) { coeur.RenommerCePc(nom); return Info(); }
+                        var p = net.Trouver(id);
+                        if (p == null) throw new Exception("Ce PC est éteint ou hors réseau : renommez-le quand il sera allumé.");
+                        await Task.Run(() => net.PostJson(p, q, 5000));
+                        coeur.RenommerPcConnu(id, nom);
+                        return true;
+                    }
+                    string le = DateTime.UtcNow.ToString("o");
+                    coeur.RenommerTel(coeur.MonUser, id, nom, le);
+                    net.Diffuser(q + "&le=" + Uri.EscapeDataString(le));
+                    return true;
+                }
                 case "tel:oublier":
                 {
                     string id = Str(args, "id");

@@ -29,7 +29,7 @@ function taille(n) {
 // ---------------- Identité de ce téléphone ----------------
 // Gardée dans le stockage local ET dans l'adresse (?d=…&n=…) : sur iPhone, l'appli ajoutée à
 // l'écran d'accueil a son propre stockage, séparé de Safari ; l'adresse enregistrée contient l'identité.
-const K = { u: 'pp-ident', d: 'pp-appareil', n: 'pp-nom', k: 'pp-cle' };
+const K = { u: 'pp-ident', d: 'pp-appareil', n: 'pp-nom', k: 'pp-cle', nl: 'pp-nom-le' };
 function lire(k) {
   const q = new URLSearchParams(location.search).get(k);
   let v = '';
@@ -49,6 +49,19 @@ function enregistrerMoi(d, n, k) {
   if (k === undefined) k = lire('k');
   try { localStorage.setItem(K.d, d); localStorage.setItem(K.n, n); } catch {}
   history.replaceState(null, '', location.pathname + '?d=' + encodeURIComponent(d) + '&n=' + encodeURIComponent(n) + (k ? '&k=' + encodeURIComponent(k) : ''));
+}
+// Date du dernier changement de nom (ici ou depuis un PC) : un renommage plus ancien n'est pas repris
+function nomLe() { try { return Date.parse(localStorage.getItem(K.nl) || '') || 0; } catch { return 0; } }
+function noterNomLe(iso) { try { localStorage.setItem(K.nl, iso || new Date().toISOString()); } catch {} }
+// Renommé depuis un PC de la maison : on adopte le nouveau nom
+function adopterNom(r) {
+  const m = moi();
+  if (!r || !r.nom || !m.d || r.nom === m.n) return;
+  if ((Date.parse(r.le) || 0) <= nomLe()) return;
+  enregistrerMoi(m.d, r.nom);
+  noterNomLe(r.le);
+  if (haut() === accueil) $('#sousTitre').textContent = r.nom;
+  toast('Ce téléphone s’appelle maintenant « ' + r.nom + ' »', 4000);
 }
 function nouvelId() {
   const a = new Uint8Array(8);
@@ -170,6 +183,7 @@ async function charger() {
     if (S.version && e.version && e.version !== S.version && !S.envoiEnCours && !S.pages.length) { location.reload(); return false; }
     S.version = e.version || S.version;
     S.etat = e;
+    adopterNom(e.renomme);
     return true;
   } catch (e) {
     if (e.cle) { S.etat = null; ecranCode(e.message); return false; }
@@ -264,6 +278,7 @@ function ecranInscription() {
     const f = lireFormulaire();
     if (!f) return;
     enregistrerMoi(moi().d || nouvelId(), f.n);
+    noterNomLe();
     ecranInstaller();
   };
 }
@@ -292,6 +307,7 @@ function ecranReglages() {
   $('#valider').onclick = async () => {
     const f = lireFormulaire();
     if (!f) return;
+    if (f.n !== moi().n) noterNomLe();
     enregistrerMoi(moi().d, f.n, normCode($('#codeRg').value));
     try { localStorage.setItem(K.k, normCode($('#codeRg').value)); } catch {}
     S.etat = null;

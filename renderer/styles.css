@@ -120,3 +120,8 @@ body.glisse .appareil .cible { border-color: var(--accent); color: var(--accent-
 .carte h3 { font-size: 15px; margin: 18px 0 6px; }
 .notice.reseau { background: var(--or-soft); display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .notice.reseau .boutons { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+.appareil .renommer { border: 0; background: none; cursor: pointer; font-size: 12px; padding: 0 0 0 6px; opacity: .45; transition: opacity .15s; vertical-align: 1px; }
+.appareil:hover .renommer, .appareil .renommer:focus { opacity: .8; }
+.appareil .renommer:hover { opacity: 1; }
+.appareil .champ-nom { width: 100%; box-sizing: border-box; font: inherit; font-weight: 700; text-align: center; padding: 3px 6px; border: 1.5px solid var(--accent, #3b82f6); border-radius: 8px; }
+.appareil .aide-nom { display: block; font-weight: 400; font-size: 11px; color: var(--ink-2); margin-top: 3px; white-space: normal; }

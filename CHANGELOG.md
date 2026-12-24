@@ -1,5 +1,10 @@
 # Nouveautés de Passe-Plat
 
+## 0.4.0 — renommer les appareils
+- **Renommer n’importe quel appareil** depuis un PC : crayon ✏️ à côté du nom, sur sa carte (Appareils). Entrée pour valider, Échap pour annuler. Le nouveau nom s’affiche sur tous les PC et téléphones de la maison.
+- Un **téléphone** renommé prend son nouveau nom à sa prochaine ouverture de Passe-Plat (il reste modifiable dans ses Réglages, et le nom choisi sur le téléphone l’emporte s’il est plus récent).
+- Un **PC** renommé change aussi son propre réglage (Paramètres › Nom de ce PC) ; il doit être allumé.
+
 ## 0.3.0 — sécurité
 - **Réseaux de confiance** : Passe-Plat ne répond plus que sur les réseaux autorisés. Ailleurs (hôtel, gare, école, lieu public), le PC est invisible : personne ne peut lui envoyer de fichiers ni récupérer les vôtres. Sur un nouveau réseau, Passe-Plat demande s’il faut l’autoriser (bandeau et notification). Le réseau de la maison est autorisé tout seul lors de cette mise à jour. Liste et choix : Paramètres › Sécurité.
 - **Code famille** (facultatif, recommandé) : Paramètres › Sécurité. Avec un code, seuls les appareils qui le connaissent voient vos PC : un invité ou un voisin sur votre Wi-Fi ne peut plus rien faire. Mettez le même code sur tous les PC de la maison ; chaque téléphone le demande une fois (il est aussi dans le QR code de « Ajouter un téléphone »).

@@ -110,6 +110,12 @@ async function rafraichir() {
 }
 setInterval(() => { if (document.visibilityState === 'visible') rafraichir(); }, 3000);
 window.addEventListener('pp:etat', () => rafraichir());
+// Ce PC a été renommé (ici ou depuis un autre appareil)
+window.addEventListener('pp:nom', async () => {
+  await chargerInfo();
+  $('#compte').textContent = '💻 ' + S.info.nomPc;
+  if (S.vue === 'parametres' && $('#nomPc') && document.activeElement !== $('#nomPc')) $('#nomPc').value = S.info.nomPc;
+});
 
 // ---------------------------------------------------------------- bienvenue
 function ecranBienvenue() {
@@ -164,7 +170,7 @@ function majAppareils() {
   const grille = $('#grille');
   if (autres) {
     // Pendant un glisser-déposer, on ne redessine pas les cartes
-    if (!document.body.classList.contains('glisse')) {
+    if (!document.body.classList.contains('glisse') && !S.renommage) {
       grille.innerHTML = autres.length ? autres.map(carte).join('') : `
         <div class="vide">
           <p><b>Aucun autre appareil pour l'instant.</b></p>
@@ -187,7 +193,7 @@ function carte(x) {
   const n = (S.envois ? S.envois.boite : []).filter((e) => e.dest === x.id).length;
   return `<div class="appareil ${x.enLigne ? 'en-ligne' : 'hors-ligne'}" data-id="${esc(x.id)}" data-type="${esc(x.type)}" data-nom="${esc(x.nom)}">
     <div class="ico">${icone(x)}</div>
-    <div class="nom">${esc(x.nom)}</div>
+    <div class="nom">${esc(x.nom)}<button class="renommer" data-act="renommer" title="Renommer cet appareil">✏️</button></div>
     <div class="etat"><i></i>${x.type === 'pc' ? (x.enLigne ? 'Allumé' : 'Éteint ou hors réseau') : (x.enLigne ? 'Appli ouverte' : 'Recevra à l\'ouverture de Passe-Plat')}</div>
     ${n ? `<div class="attente">${n} fichier${n > 1 ? 's' : ''} en attente</div>` : ''}
     <div class="cible">Déposez des fichiers ici</div>
@@ -209,6 +215,7 @@ function brancherCarte(el) {
     const d = await api('dossier:choisir', { titre: 'Dossier à envoyer à ' + dest.destNom });
     if (d) envoyer(dest, [d]);
   };
+  el.querySelector('[data-act="renommer"]').onclick = (e) => { e.stopPropagation(); renommer(el, dest); };
   const o = el.querySelector('[data-act="oublier"]');
   if (o) o.onclick = async () => {
     if (!confirm(`Retirer « ${dest.destNom} » de vos appareils ?\nIl réapparaîtra s'il rouvre Passe-Plat.`)) return;
@@ -224,6 +231,33 @@ function brancherCarte(el) {
     const f = [...(e.dataTransfer.files || [])];
     if (f.length) envoyer(dest, [], f);
   });
+}
+
+// Renommer un appareil (PC ou téléphone) : le nouveau nom s'applique sur tous les appareils de la maison
+function renommer(el, dest) {
+  const zone = el.querySelector('.nom');
+  S.renommage = true;
+  zone.innerHTML = `<input class="champ-nom" maxlength="40" value="${esc(dest.destNom)}">
+    <span class="aide-nom">Entrée pour valider, Échap pour annuler</span>`;
+  const i = zone.querySelector('input');
+  i.focus(); i.select();
+  let fini = false;
+  const fin = async (garder) => {
+    if (fini) return; fini = true;
+    const nom = i.value.replace(/\s+/g, ' ').trim();
+    if (garder && nom && nom !== dest.destNom) {
+      try {
+        await api('appareil:renommer', { id: dest.dest, type: dest.destType, nom });
+        toast(dest.destType === 'tel' ? `Renommé « ${nom} ». Le téléphone prendra ce nom à sa prochaine ouverture de Passe-Plat.` : `Renommé « ${nom} ».`, 'ok', 5000);
+      } catch (e) { toast(e.message, 'err', 6000); }
+    }
+    S.renommage = false;
+    await rafraichir();
+    majAppareils();
+  };
+  i.onkeydown = (e) => { if (e.key === 'Enter') fin(true); if (e.key === 'Escape') fin(false); };
+  i.onblur = () => fin(true);
+  i.onclick = (e) => e.stopPropagation();
 }
 
 async function envoyer(dest, chemins, fichiers) {

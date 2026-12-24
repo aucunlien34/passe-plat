@@ -310,6 +310,16 @@ namespace PassePlat
                     c.OublierTelephone(u, r.P("d"));
                     Json(r, 200, new Dictionary<string, object> { { "ok", true } });
                     return;
+                case "/pc/renommer":
+                {
+                    // Renommage demandé par un autre appareil de la maison (même code famille)
+                    string type = r.P("type"), id = r.P("id"), nom = Coeur.NomPropre(r.P("nom"));
+                    if (nom == "") throw new HttpErreur(400, "Nom vide.");
+                    if (type == "pc") { if (id == c.PcId) c.RenommerCePc(nom); else c.RenommerPcConnu(id, nom); }
+                    else if (type == "tel") c.RenommerTel(u, id, nom, r.P("le"));
+                    Json(r, 200, new Dictionary<string, object> { { "ok", true } });
+                    return;
+                }
             }
             throw new HttpErreur(404, "Requête inconnue.");
         }
