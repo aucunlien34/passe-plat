@@ -579,7 +579,7 @@ function dessinerScan() {
     <label class="check"><input type="checkbox" id="doc" ${S.doc ? 'checked' : ''}><span>Rendu « document » (noir et blanc, contrasté)</span></label>
     ${S.pages.length ? `<div class="pages">${S.pages.map((p, i) => `
       <div class="page"><span class="num">${i + 1}</span>
-        <div class="vue"><img src="${p.apercu || p.src}" data-rg="${i}" class="${S.doc ? 'doc' : ''}" style="${p.apercu ? '' : `transform:rotate(${p.rot}deg)${p.rot % 180 ? ';max-width:160px;max-height:130px' : ''}`}" alt=""></div>
+        <div class="vue"><img src="${vueDoc(p) || p.apercu || p.src}" data-rg="${i}" class="${S.doc && !vueDoc(p) ? 'doc' : ''}" style="${p.apercu || vueDoc(p) ? '' : `transform:rotate(${p.rot}deg)${p.rot % 180 ? ';max-width:160px;max-height:130px' : ''}`}" alt=""></div>
         <div class="outils">
           <button data-g="${i}" aria-label="Vers la gauche" ${i ? '' : 'disabled'}>◀</button>
           <button data-rg="${i}" aria-label="Rogner">✂</button>
@@ -593,9 +593,10 @@ function dessinerScan() {
   $('#doc').onchange = (e) => { S.doc = e.target.checked; dessinerScan(); };
   $$('[data-r]').forEach((b) => b.onclick = async () => { const p = S.pages[+b.dataset.r]; p.rot = (p.rot + 90) % 360; if (p.coins) { p.coins = tournerCoins(p.coins); try { await majApercu(p); } catch {} } dessinerScan(); });
   $$('[data-rg]').forEach((b) => b.onclick = () => rogner(+b.dataset.rg));
-  $$('[data-x]').forEach((b) => b.onclick = () => { if (confirm('Supprimer la page ' + (+b.dataset.x + 1) + ' ?')) { const [p] = S.pages.splice(+b.dataset.x, 1); try { URL.revokeObjectURL(p.src); if (p.apercu) URL.revokeObjectURL(p.apercu); } catch {} dessinerScan(); } });
+  $$('[data-x]').forEach((b) => b.onclick = () => { if (confirm('Supprimer la page ' + (+b.dataset.x + 1) + ' ?')) { libererPage(S.pages.splice(+b.dataset.x, 1)[0]); dessinerScan(); } });
   $$('[data-g]').forEach((b) => b.onclick = () => { const i = +b.dataset.g; [S.pages[i - 1], S.pages[i]] = [S.pages[i], S.pages[i - 1]]; dessinerScan(); });
   $('#bEnvoyer').onclick = envoyerScan;
+  apercusDoc();
   $('#nomScan').oninput = (e) => { S.nomScan = e.target.value; sauverScan(); };
   sauverScan();
   $$('[data-pc]').forEach((b) => b.onclick = () => {
@@ -643,7 +644,7 @@ async function restaurerScan() {
     return true;
   } catch { return false; }
 }
-function viderPages() { S.pages.forEach((p) => { try { URL.revokeObjectURL(p.src); if (p.apercu) URL.revokeObjectURL(p.apercu); } catch {} }); S.pages = []; }
+function viderPages() { S.pages.forEach(libererPage); S.pages = []; }
 
 // Photo → image réduite (2000 px au plus), en JPEG
 function chargerImage(fichier) {
@@ -686,23 +687,91 @@ function choisirPhotos(camera) {
 }
 
 // Page finale : rotation, rognage, et rendu « document » (niveaux de gris, blanc du papier rétabli, contraste)
-async function preparerPage(p, doc) {
-  const cv = await canvasPage(p, 2000);
+async function preparerPage(p, doc) { return (await rendrePage(p, doc, 2000)).toDataURL('image/jpeg', doc ? 0.72 : 0.8); }
+async function rendrePage(p, doc, taille) {
+  const cv = await canvasPage(p, taille);
   const g = cv.getContext('2d');
   if (doc) {
     const d = g.getImageData(0, 0, cv.width, cv.height), px = d.data, n = px.length / 4;
-    const lum = new Uint8ClampedArray(n), hist = new Uint32Array(256);
-    for (let i = 0; i < n; i++) { const v = (px[4 * i] * 299 + px[4 * i + 1] * 587 + px[4 * i + 2] * 114) / 1000; lum[i] = v; hist[lum[i]]++; }
-    const seuil = (q) => { let s = 0; for (let v = 0; v < 256; v++) { s += hist[v]; if (s >= q * n) return v; } return 255; };
-    const bas = seuil(0.02), clair = Math.max(bas + 30, seuil(0.80)); // le papier (majorité claire) devient blanc
-    for (let i = 0; i < n; i++) {
-      let v = (lum[i] - bas) / (clair - bas); v = v <= 0 ? 0 : v >= 1 ? 1 : Math.pow(v, 1.4);
-      px[4 * i] = px[4 * i + 1] = px[4 * i + 2] = Math.round(v * 255);
-    }
+    const lum = new Uint8ClampedArray(n);
+    for (let i = 0; i < n; i++) lum[i] = (px[4 * i] * 299 + px[4 * i + 1] * 587 + px[4 * i + 2] * 114) / 1000;
+    const gris = effacerOmbres(lum, cv.width, cv.height);
+    for (let i = 0; i < n; i++) px[4 * i] = px[4 * i + 1] = px[4 * i + 2] = gris[i];
     g.putImageData(d, 0, 0);
   }
-  return cv.toDataURL('image/jpeg', doc ? 0.72 : 0.8);
+  return cv;
 }
+// Ombres effacées : chaque point est comparé au papier QUI L'ENTOURE, non à toute la page.
+// Le papier est estimé par petits carrés (leur partie claire) ; l'encre et les traits épais sont comblés par les carrés voisins.
+function effacerOmbres(lum, W, H) {
+  const c = Math.max(5, Math.round(Math.max(W, H) / 125)), w = Math.ceil(W / c), h = Math.ceil(H / c);
+  let fond = new Float32Array(w * h);
+  const hist = new Uint32Array(256);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    hist.fill(0);
+    const x1 = Math.min(W, (i + 1) * c), y1 = Math.min(H, (j + 1) * c);
+    let n = 0, v = 255;
+    for (let y = j * c; y < y1; y++) for (let x = i * c; x < x1; x++) { hist[lum[y * W + x]]++; n++; }
+    for (let s = hist[255]; s < n * 0.15 && v > 0;) s += hist[--v];
+    fond[j * w + i] = v;
+  }
+  // Passe le long des lignes puis des colonnes : f = max, min ou moyenne des r voisins de chaque côté
+  const passe = (src, r, f) => {
+    let a = src;
+    for (const [dx, dy] of [[1, 0], [0, 1]]) {
+      const b = new Float32Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const l = [];
+        for (let k = -r; k <= r; k++) { const X = x + k * dx, Y = y + k * dy; if (X >= 0 && Y >= 0 && X < w && Y < h) l.push(a[Y * w + X]); }
+        b[y * w + x] = f(l);
+      }
+      a = b;
+    }
+    return a;
+  };
+  const max = (l) => Math.max(...l), min = (l) => Math.min(...l), moy = (l) => l.reduce((s, v) => s + v, 0) / l.length;
+  fond = passe(passe(passe(fond, 3, max), 3, min), 1, moy);
+  // Grandes surfaces vraiment sombres (photo, bandeau) : elles restent sombres
+  const papier = [...fond].sort((a, b) => a - b)[Math.floor(w * h * 0.95)], plancher = Math.max(24, papier * 0.4);
+  const out = new Uint8ClampedArray(W * H), rap = new Uint32Array(256), t = new Uint8ClampedArray(W * H);
+  for (let y = 0; y < H; y++) {
+    const fy = Math.min(h - 1, Math.max(0, (y + 0.5) / c - 0.5)), j = Math.min(h - 1, Math.floor(fy)), j2 = Math.min(h - 1, j + 1), ty = fy - j;
+    for (let x = 0; x < W; x++) {
+      const fx = Math.min(w - 1, Math.max(0, (x + 0.5) / c - 0.5)), i = Math.min(w - 1, Math.floor(fx)), i2 = Math.min(w - 1, i + 1), tx = fx - i;
+      const b = (fond[j * w + i] * (1 - tx) + fond[j * w + i2] * tx) * (1 - ty) + (fond[j2 * w + i] * (1 - tx) + fond[j2 * w + i2] * tx) * ty;
+      const k = y * W + x;
+      t[k] = lum[k] / Math.max(plancher, b) * 200; rap[t[k]]++;
+    }
+  }
+  // Encre la plus foncée → noir ; à partir de 80 % du papier voisin → blanc
+  let noir = 0;
+  for (let s = rap[0]; s < W * H * 0.01 && noir < 255;) s += rap[++noir];
+  noir = Math.min(110, Math.max(20, noir));
+  const table = new Uint8ClampedArray(256).map((_, v) => { const q = Math.min(1, Math.max(0, (v - noir) / (160 - noir))); return Math.round(255 * Math.pow(q, 1.25)); });
+  for (let k = 0; k < out.length; k++) out[k] = table[t[k]];
+  return out;
+}
+// Vignettes : le vrai rendu « document », calculé une fois par page (recalculé après une rotation ou un rognage)
+const cleDoc = (p) => p.rot + JSON.stringify(p.coins || 0);
+const vueDoc = (p) => (S.doc && p.docUrl && p.docCle === cleDoc(p) ? p.docUrl : '');
+let tourDoc = 0;
+async function apercusDoc() {
+  const tour = ++tourDoc;
+  if (!S.doc) return;
+  for (const p of [...S.pages]) {
+    if (vueDoc(p)) continue;
+    const cle = cleDoc(p);
+    let b = null;
+    try { const cv = await rendrePage(p, true, 700); b = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.85)); } catch {}
+    if (tour !== tourDoc) return;
+    if (!b || !S.pages.includes(p)) continue;
+    if (p.docUrl) URL.revokeObjectURL(p.docUrl);
+    p.docUrl = URL.createObjectURL(b); p.docCle = cle;
+    const im = document.querySelector(`.page img[data-rg="${S.pages.indexOf(p)}"]`);
+    if (im && vueDoc(p)) { im.src = p.docUrl; im.className = ''; im.style.cssText = ''; }
+  }
+}
+const libererPage = (p) => { for (const u of [p.src, p.apercu, p.docUrl]) if (u) { try { URL.revokeObjectURL(u); } catch {} } };
 
 // ---------------- Rognage : coins réglables, perspective redressée ----------------
 // p.coins = 4 points [x, y] (0..1) dans l'image DÉJÀ tournée de p.rot, dans l'ordre

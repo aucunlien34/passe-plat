@@ -1,5 +1,8 @@
 # Nouveautés de Passe-Plat
 
+## 0.4.1 — scans sans ombres
+- Scan, rendu « document » : les **ombres** (main, téléphone, pli, éclairage de côté) sont effacées, le papier devient blanc partout. Les vignettes montrent le rendu envoyé.
+
 ## 0.4.0 — renommer les appareils
 - **Renommer n’importe quel appareil** depuis un PC : crayon ✏️ à côté du nom, sur sa carte (Appareils). Entrée pour valider, Échap pour annuler. Le nouveau nom s’affiche sur tous les PC et téléphones de la maison.
 - Un **téléphone** renommé prend son nouveau nom à sa prochaine ouverture de Passe-Plat (il reste modifiable dans ses Réglages, et le nom choisi sur le téléphone l’emporte s’il est plus récent).
